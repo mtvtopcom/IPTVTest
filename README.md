@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.1](https://img.shields.io/badge/Release-v1.1.1-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -31,6 +31,10 @@
 
 ![所有数据源管理页](docs/screenshots/04-all-sources.png)
 
+**按分组 / 频道导出**：弹窗勾选需要的分组与频道，支持 TXT / M3U / M3U8 / JSON
+
+![导出弹窗](docs/screenshots/07-export.png)
+
 **设置**：检测参数、深度校验、黑白名单、定时更新、本地 API
 
 ![设置页](docs/screenshots/05-settings.png)
@@ -46,6 +50,7 @@
   - **不可用分析**：按大分类（HTTP 错误 / 连接超时 / 连接失败 / 格式内容无效 / 规则过滤 / 深度校验失败…）实时统计失败构成
 - **验证结果**：本次运行验证成功的源，支持按字段搜索（频道/分组/地址/分辨率/深度校验/来源）、全列正倒序、全选 / 播放 / 复制 / 批量重测 / 删除、按搜索结果导出 M3U / TXT / CSV
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败」两个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空
+  - **按分组 / 频道导出**：「导出 ▾」弹窗勾选分组、频道（频道按分组联动，不选 = 全部），支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组 / 频道选择限制
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
 - **深度校验**：HTTP 流探测之外，用 ffprobe 抓取分片解析真实分辨率、编码等信息；同时统计延迟、速率
 
@@ -65,7 +70,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.0.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.1.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -102,6 +107,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-17（v1.1.1）
+- **新增**：所有数据源管理页「导出 ▾」弹窗，可按分组 / 频道勾选需要导出的内容（频道按分组联动，支持全选、清空、滚动），实时显示将导出条数
+- **新增**：四种导出格式 —— TXT（`分组,#genre#`）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同以兼容不同播放器）、JSON（含成功/失败次数与验证时间）；M3U/TXT 复用 writer 渲染，格式与 result 文件一致
+- **导出口径**：仅验证成功的源，依次受当前搜索结果、列表勾选行、弹窗分组 / 频道选择限制；未勾选任何分组 / 频道 = 全部
+- 帮助文本、页脚提示、界面截图（新增导出弹窗图）与版本号同步
 
 ### 2026-12-17（v1.1.0）
 - **改名**：「全量更新」→「全量检测」、「排重更新」→「排重检测」
