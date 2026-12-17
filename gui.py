@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from core import __version__ as APP_VERSION  # noqa: E402
 from core.api import ApiServer  # noqa: E402
 from core.config import DEFAULT_SETTINGS, Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
@@ -120,7 +121,7 @@ def _fmt_entries(value) -> str:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("IPTV直播源测试")
+        self.title(f"IPTV直播源测试 v{APP_VERSION}")
         self.geometry("1120x840")
         self.minsize(1000, 720)
         self.config_obj = Config()
@@ -173,7 +174,7 @@ class App(tk.Tk):
         self._queue_job = self.after(120, self._drain_queue)
         self._schedule_job = self.after(30_000, self._schedule_tick)
         self.log("info", f"数据目录：{self.config_obj.home}")
-        self.log("info", "就绪。先在「数据源」页添加源，再到「运行」页点「开始更新」。")
+        self.log("info", "就绪。先在「数据源」页添加源，再到「单次运行」页点「排重更新」或「全量更新」。")
         if not self._has_any_source():
             self._note("当前没有生效的数据源，请先添加文件源或订阅源", warn=True)
         if self.config_obj.get("api_enabled"):
@@ -319,7 +320,7 @@ class App(tk.Tk):
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="使用说明", command=self._show_help)
         help_menu.add_command(label="关于", command=lambda: messagebox.showinfo(
-            "关于", "IPTV直播源测试 · 简易版\n采集 / 校验 / 测速 / 分组 / M3U·TXT·API 输出"))
+            "关于", f"IPTV直播源测试 · 简易版 v{APP_VERSION}\n采集 / 校验 / 测速 / 分组 / M3U·TXT·API 输出"))
         menubar.add_cascade(label="帮助", menu=help_menu)
         self.configure(menu=menubar)
 
@@ -565,7 +566,7 @@ class App(tk.Tk):
         ana.pack(side="top", fill="x", pady=(0, 8))
         self.lbl_fail_stats = ttk.Label(
             ana_body, text="暂无数据，运行后按分类实时统计",
-            font=("Helvetica", 12), wraplength=1180, justify="left",
+            font=("Helvetica", 12), wraplength=900, justify="left",
         )
         self.lbl_fail_stats.pack(side="left", fill="x", expand=True)
         ttk.Button(ana_body, text="清零",
@@ -963,7 +964,7 @@ class App(tk.Tk):
             return "规则过滤"
         low = raw.casefold()
         if raw.startswith("HTTP "):
-            return "HTTP 错误（如 404/403/超5xx）"
+            return "HTTP 错误（404/403/5xx）"
         if ("深度校验" in low or "ffprobe" in low):
             return "深度校验失败"
         if "超时" in low or "timed out" in low or "timeout" in low:
