@@ -30,7 +30,7 @@ from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
 
 HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
-页面按使用流程排列：数据源 → 运行 → 验证源管理 → 设置。
+页面按使用流程排列：数据源 → 单次运行 → 验证结果 → 所有数据源管理 → 设置。
 
 1. 数据源
    · 顶部状态栏显示当前生效的「文件源 / 订阅源 / 输入源」数量与条数。
@@ -51,11 +51,15 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 只校验 http/https；mitv://、p3p:// 等协议会标为「已过滤」，
      显示在运行结果表格和 CSV 明细里，不会静默丢弃。
 
-2. 运行
+2. 单次运行
    · 顶部「有效源」显示当前生效的文件源 / 订阅源 / 输入源数量，「刷新」重读配置。
-   · 「排重更新」只检测「所有数据源管理」里没有的新数据，测过的自动跳过；
-     结果文件会把上次成功的源合并写出，不会只剩新增的几条。
-   · 「全量更新」把数据源里所有源重新测试一遍（包括测过的），点击后有二次确认。
+   · 「选择源检测」展开常驻勾选区，列出全部数据源；勾选部分源后，
+     「排重检测」「全量检测」都只对勾选的源执行；未勾选或全选 = 检测全部源。
+     勾选区可全选 / 清空 / 刷新源列表，收起后勾选仍然保留。
+   · 只检测选中源时，结果文件会合并保留未选中源的上次成功结果，不会丢频道。
+   · 「排重检测」只检测「所有数据源管理」登记簿里没有的新地址，
+     原来检测过的地址一律跳过；结果文件合并上次成功源写出。
+   · 「全量检测」把范围内的所有地址重新检测一遍（包括测过的），点击后有二次确认。
    · 「停止」中断当前批次；进度、全部检测结果（含失败与已过滤）、日志在此查看。
    · 日志区「清空日志」只清窗口显示，不动磁盘日志；「复制全部」可整段拷出。
    · 流程：采集 → 频道名清洗去重 → 逐条 HTTP 流探测（延迟/速率/内容）
@@ -174,7 +178,7 @@ class App(tk.Tk):
         self._queue_job = self.after(120, self._drain_queue)
         self._schedule_job = self.after(30_000, self._schedule_tick)
         self.log("info", f"数据目录：{self.config_obj.home}")
-        self.log("info", "就绪。先在「数据源」页添加源，再到「单次运行」页点「排重更新」或「全量更新」。")
+        self.log("info", "就绪。先在「数据源」页添加源，再到「单次运行」页点「排重检测」或「全量检测」。")
         if not self._has_any_source():
             self._note("当前没有生效的数据源，请先添加文件源或订阅源", warn=True)
         if self.config_obj.get("api_enabled"):
@@ -545,14 +549,18 @@ class App(tk.Tk):
                    command=self._refresh_valid_sources).pack(side="right")
 
         runmod, run_body, self.lbl_run_state = self._module(outer, "单次运行", "就绪")
+        self.runmod = runmod
         runmod.pack(side="top", fill="x", pady=(0, 8))
-        # 排重更新在前、全量更新在后；全量更新点击后需二次确认
-        self.btn_incr = ttk.Button(run_body, text="排重更新",
+        # 排重检测在前、全量检测在后；全量检测点击后需二次确认
+        self.btn_incr = ttk.Button(run_body, text="排重检测",
                                    command=lambda: self._start_run("incremental"))
         self.btn_incr.pack(side="left")
-        self.btn_start = ttk.Button(run_body, text="全量更新", style="Accent.TButton",
+        self.btn_start = ttk.Button(run_body, text="全量检测", style="Accent.TButton",
                                     command=lambda: self._start_run("full"))
         self.btn_start.pack(side="left", padx=(8, 0))
+        self.btn_pick = ttk.Button(run_body, text="选择源检测",
+                                   command=self._toggle_source_picker)
+        self.btn_pick.pack(side="left", padx=(8, 0))
         self.btn_stop = ttk.Button(run_body, text="停止", command=self._stop_run,
                                    state="disabled")
         self.btn_stop.pack(side="left", padx=(8, 0))
@@ -560,6 +568,39 @@ class App(tk.Tk):
         self.lbl_stats.pack(side="left", padx=(18, 0))
         self.progress = ttk.Progressbar(run_body, mode="determinate", maximum=1)
         self.progress.pack(side="right", fill="x", expand=True, padx=(16, 0))
+
+        # 选择源检测：常驻勾选区，点「选择源检测」展开/收起
+        self.src_pick_vars: dict[str, tk.BooleanVar] = {}
+        self._src_pick_visible = False
+        self.src_pick = ttk.Labelframe(
+            outer, padding=8, text="选择源检测 · 勾选本次要检测的源")
+        self.src_pick_head = ttk.Frame(self.src_pick)
+        self.src_pick_head.pack(fill="x", pady=(0, 6))
+        ttk.Button(self.src_pick_head, text="全选",
+                   command=lambda: self._set_all_source_picks(True)).pack(side="left")
+        ttk.Button(self.src_pick_head, text="清空",
+                   command=lambda: self._set_all_source_picks(False)).pack(side="left", padx=(8, 0))
+        ttk.Button(self.src_pick_head, text="刷新源列表",
+                   command=self._refresh_source_picker).pack(side="left", padx=(8, 0))
+        self.lbl_src_pick_state = ttk.Label(
+            self.src_pick_head, text="未选择 = 检测全部源", foreground=self.c["ok"])
+        self.lbl_src_pick_state.pack(side="right")
+        pick_body = ttk.Frame(self.src_pick)
+        pick_body.pack(fill="both", expand=True)
+        self.src_pick_canvas = tk.Canvas(
+            pick_body, height=132, background=self.c["text_bg"], highlightthickness=0)
+        pick_vsb = ttk.Scrollbar(pick_body, orient="vertical",
+                                 command=self.src_pick_canvas.yview)
+        self.src_pick_inner = ttk.Frame(self.src_pick_canvas)
+        self.src_pick_inner.bind(
+            "<Configure>",
+            lambda _e: self.src_pick_canvas.configure(
+                scrollregion=self.src_pick_canvas.bbox("all")),
+        )
+        self.src_pick_canvas.create_window((0, 0), window=self.src_pick_inner, anchor="nw")
+        self.src_pick_canvas.configure(yscrollcommand=pick_vsb.set)
+        self.src_pick_canvas.pack(side="left", fill="both", expand=True)
+        pick_vsb.pack(side="right", fill="y")
 
         # 不可用分析：把检测说明按大分类实时统计，运行时可直观了解失败构成
         ana, ana_body, self.lbl_fail_state = self._module(outer, "不可用分析", "不可用 0 条")
@@ -2223,17 +2264,100 @@ class App(tk.Tk):
         finally:
             menu.grab_release()
 
+    # ---------- 选择源检测 ----------
+    def _source_options(self) -> list[tuple[str, str]]:
+        """[(显示名, 源标签)]，标签与 fetcher.collect 的 source 完全一致."""
+        cfg = self.config_obj
+        opts: list[tuple[str, str]] = []
+        for item in cfg.sources.get("local_files", []) or []:
+            path = cfg.local_path(str(item))
+            opts.append((f"文件源  {path}", f"local:{path}"))
+        for url in cfg.sources.get("subscribe_urls", []) or []:
+            url = str(url).strip()
+            if url:
+                opts.append((f"订阅源  {url}", f"subscribe:{url}"))
+        if str(cfg.sources.get("raw_text") or "").strip():
+            opts.append(("输入源  粘贴内容", "raw"))
+        return opts
+
+    def _refresh_source_picker(self) -> None:
+        """按当前配置重建勾选框，保留仍存在的源的选择状态."""
+        opts = self._source_options()
+        keys = {key for _, key in opts}
+        for key in list(self.src_pick_vars):
+            if key not in keys:
+                del self.src_pick_vars[key]
+        for child in self.src_pick_inner.winfo_children():
+            child.destroy()
+        if not opts:
+            ttk.Label(self.src_pick_inner, text="暂无数据源，请先在「数据源」页添加",
+                      foreground=self.c["muted"]).pack(anchor="w", pady=4)
+        for label, key in opts:
+            var = self.src_pick_vars.get(key)
+            if var is None:
+                var = tk.BooleanVar(value=False)
+                self.src_pick_vars[key] = var
+            cb = tk.Checkbutton(
+                self.src_pick_inner, text=label, variable=var,
+                command=self._on_source_pick_changed,
+                background=self.c["text_bg"], foreground=self.c["text_fg"],
+                activebackground=self.c["text_bg"], activeforeground=self.c["text_fg"],
+                selectcolor=self.c["text_bg"], highlightthickness=0,
+                anchor="w", font=("Menlo", 11),
+            )
+            cb.pack(fill="x", padx=(2, 0), pady=1)
+        self._on_source_pick_changed()
+
+    def _on_source_pick_changed(self, *_args) -> None:
+        total = len(self.src_pick_vars)
+        picked = sum(1 for v in self.src_pick_vars.values() if v.get())
+        if picked == 0:
+            text = f"未选择 = 检测全部 {total} 个源"
+        elif picked >= total:
+            text = f"已全选 {total} 个源 = 检测全部源"
+        else:
+            text = f"已选 {picked} / {total} 个源"
+        self.lbl_src_pick_state.configure(text=text, foreground=self.c["ok"])
+
+    def _set_all_source_picks(self, value: bool) -> None:
+        for var in self.src_pick_vars.values():
+            var.set(value)
+        self._on_source_pick_changed()
+
+    def _toggle_source_picker(self) -> None:
+        if self._src_pick_visible:
+            self.src_pick.pack_forget()
+            self._src_pick_visible = False
+            self.btn_pick.configure(text="选择源检测")
+        else:
+            self._refresh_source_picker()
+            self.src_pick.pack(side="top", fill="x", pady=(0, 8), after=self.runmod)
+            self._src_pick_visible = True
+            self.btn_pick.configure(text="收起源选择")
+
+    def _selected_source_keys(self) -> set[str] | None:
+        """勾选了部分源时返回标签集合；未勾/全勾都视为检测全部源."""
+        opts = self._source_options()
+        keys = [key for _, key in opts]
+        picked = {key for key in keys
+                  if key in self.src_pick_vars and self.src_pick_vars[key].get()}
+        return picked if 0 < len(picked) < len(keys) else None
+
     # ---------- 运行控制 ----------
     def _start_run(self, mode: str = "full") -> None:
         if self.engine and self.engine.running:
             return
+        # 选择源检测：勾选了部分源时，本次只采集/检测这些源
+        only = self._selected_source_keys()
+        scope = f"选中的 {len(only)} 个源" if only else "全部数据源"
         if mode == "full":
             if not messagebox.askyesno(
-                    "全量更新",
-                    "全量更新会把数据源中添加的所有源重新测试一次"
-                    "（包括已经测试过的数据），耗时较长。\n\n确定继续吗？"):
+                    "全量检测",
+                    f"全量检测会把{scope}里的所有地址重新检测一次"
+                    "（包括已经检测过的数据），耗时较长。\n\n确定继续吗？"):
                 return
         self._run_mode = mode
+        self._run_only_sources = only
         self.tree.delete(*self.tree.get_children())
         self.results.clear()
         self._clear_verified()
@@ -2241,23 +2365,26 @@ class App(tk.Tk):
         self.progress.configure(value=0, maximum=1)
         self.btn_start.configure(state="disabled")
         self.btn_incr.configure(state="disabled")
+        self.btn_pick.configure(state="disabled")
         self.btn_stop.configure(state="normal")
         if mode == "incremental":
-            self.lbl_stats.configure(text="排重更新：正在采集数据源…")
-            self.lbl_run_state.configure(text="排重更新中", foreground=self.c["ok"])
+            self.lbl_stats.configure(text=f"排重检测：正在采集{scope}…")
+            self.lbl_run_state.configure(text="排重检测中", foreground=self.c["ok"])
         else:
-            self.lbl_stats.configure(text="全量更新：正在采集数据源…")
-            self.lbl_run_state.configure(text="全量更新中", foreground=self.c["ok"])
+            self.lbl_stats.configure(text=f"全量检测：正在采集{scope}…")
+            self.lbl_run_state.configure(text="全量检测中", foreground=self.c["ok"])
         self.lbl_result_state.configure(text="采集中…", foreground=self.c["ok"])
         self.engine = Engine(
             self.config_obj,
             on_log=self.log,
             on_progress=self._on_progress,
             on_entry=self._on_entry,
-            # 排重更新：只检测「所有数据源管理」里没有的 URL
+            # 排重检测：只测全局登记簿里没有的新地址（原来检测过的跳过）
             skip_urls=(set(self.all_records.keys())
                        if mode == "incremental" else None),
-            merge_previous=(mode == "incremental"),
+            # 选择源检测：结果文件合并保留未选中源的上次成功结果
+            merge_previous=(mode == "incremental" or only is not None),
+            only_sources=only,
         )
 
         def worker():
@@ -2274,6 +2401,7 @@ class App(tk.Tk):
     def _on_finish(self, summary) -> None:
         self.btn_start.configure(state="normal")
         self.btn_incr.configure(state="normal")
+        self.btn_pick.configure(state="normal")
         self.btn_stop.configure(state="disabled")
         self.last_run_at = datetime.now()
         self.api.set_summary(summary)
@@ -2288,7 +2416,10 @@ class App(tk.Tk):
                          f"{k.split(':', 1)[-1]} {v} 条"
                          for k, v in sorted(counts.items(), key=lambda x: -x[1])[:8]))
             self._refresh_source_status()
-        prefix = "排重更新完成" if incremental else "全量更新完成"
+        prefix = "排重检测完成" if incremental else "全量检测完成"
+        only = getattr(self, "_run_only_sources", None)
+        if only:
+            prefix += f"（选中的 {len(only)} 个源）"
         text = (f"{prefix}：{summary.channels} 个频道 / 可用 {summary.ok} 条 / "
                 f"不可用 {summary.failed} 条 / 已过滤 {summary.filters_removed} 条 / "
                 f"耗时 {summary.duration_s} 秒")
@@ -2297,8 +2428,8 @@ class App(tk.Tk):
         self.lbl_stats.configure(text=text)
         self.lbl_run_state.configure(text="已完成", foreground=self.c["ok"])
         self.lbl_result_state.configure(text=f"{len(self.results)} 条", foreground=self.c["ok"])
-        if incremental:
-            # 排重更新只检测了新数据：验证结果页改从合并后的 result.json 恢复
+        if getattr(self.engine, "merge_previous", False):
+            # 排重检测 / 选择源检测合并写出：验证结果页改从合并后的 result.json 恢复
             self._reload_verified_from_disk()
         else:
             self._rebuild_verified_tree()

@@ -29,6 +29,7 @@ class Engine:
         on_entry: EntryFn | None = None,
         skip_urls: set | None = None,
         merge_previous: bool = False,
+        only_sources: set | None = None,
     ):
         self.config = config
         self.on_log = on_log or (lambda *_: None)
@@ -36,9 +37,11 @@ class Engine:
         self.on_entry = on_entry or (lambda *_: None)
         self._stop_event = threading.Event()
         self._running = False
-        # 排重更新：跳过这些 URL（已在所有数据里检测过）；并把上次成功结果合并写出
+        # 排重检测：跳过这些 URL（已在所有数据里检测过）；并把上次成功结果合并写出
         self.skip_urls: set = set(skip_urls or ())
         self.merge_previous = merge_previous
+        # 选择源检测：本次只采集这些源标签（None = 全部源）
+        self.only_sources: set | None = set(only_sources) if only_sources else None
         # 本次运行每个数据源解析出的条数：{"local:<path>": N, "subscribe:<url>": M, "raw": K}
         self.source_counts: dict = {}
 
@@ -94,7 +97,8 @@ class Engine:
         try:
             settings = self.config.settings
             self.on_log("info", "开始采集数据源…")
-            blobs, src_ok, src_fail, expansions = collect(self.config, self.on_log)
+            blobs, src_ok, src_fail, expansions = collect(
+                self.config, self.on_log, only_sources=self.only_sources)
             summary.sources_ok, summary.sources_failed = src_ok, src_fail
             entries = []
             empty_sources: List[str] = []
@@ -134,14 +138,14 @@ class Engine:
                     "当前没有任何数据源：请到「数据源」页添加本地文件或订阅 URL 后点「保存数据源」",
                 )
             entries, removed, skipped = filter_entries(entries, settings)
-            # 排重更新：跳过已检测过的 URL，只测新数据
+            # 排重检测：跳过已检测过的 URL，只测新数据
             if self.skip_urls:
                 before = len(entries)
                 entries = [e for e in entries if e.url not in self.skip_urls]
                 skipped_n = before - len(entries)
                 self.on_log(
                     "info",
-                    f"排重更新：跳过已检测过的 {skipped_n} 条，"
+                    f"排重检测：跳过已检测过的 {skipped_n} 条，"
                     f"本次检测新数据 {len(entries)} 条",
                 )
                 if not entries:
@@ -229,8 +233,8 @@ class Engine:
             summary.ok = ok_count
             summary.failed = fail_count
 
-            # 排重更新：把上次 result.json 里的成功源合并进来再写出，
-            # 避免结果文件只剩本次新增的几条
+            # 排重检测 / 选择源检测：把上次 result.json 里的成功源合并进来再写出，
+            # 避免结果文件只剩本次新检测的几条（也保留未选中源的频道）
             if self.merge_previous:
                 previous = self._load_previous_results()
                 if previous:
@@ -239,8 +243,8 @@ class Engine:
                         merged[r.entry.url] = r
                     self.on_log(
                         "info",
-                        f"排重更新：已合并上次成功结果 {len(previous)} 条"
-                        f"（新检测 {done} 条）",
+                        f"已合并上次成功结果 {len(previous)} 条"
+                        f"（本次检测 {done} 条）",
                     )
                     results = list(merged.values())
 

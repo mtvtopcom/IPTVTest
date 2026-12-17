@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.0.9](https://img.shields.io/badge/Release-v1.0.9-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -15,9 +15,13 @@
 
 ![数据源页](docs/screenshots/01-sources.png)
 
-**单次运行**：排重更新、全量更新，以及实时「不可用分析」分类统计
+**单次运行**：排重检测、全量检测，以及实时「不可用分析」分类统计
 
 ![单次运行页](docs/screenshots/02-single-run.png)
+
+**选择源检测**：勾选本次要检测的数据源，排重检测 / 全量检测只对勾选的源执行
+
+![选择源检测](docs/screenshots/06-select-sources.png)
 
 **验证结果**：搜索、全列排序、批量重测、按结果导出
 
@@ -35,8 +39,10 @@
 
 - **数据源管理**：文件源（M3U/TXT）、订阅源（自动展开链接列表子订阅）、输入源（粘贴文本），实时显示每个源解析出的条数
 - **单次运行**：
-  - **排重更新**：只检测「所有数据源管理」中没有的地址，已测过的自动跳过，速度快
-  - **全量更新**：对所有源重新完整检测一遍（带二次确认）
+  - **选择源检测**：展开常驻勾选区，列出全部文件源 / 订阅源 / 输入源；勾选后「排重检测」「全量检测」只对选中源执行，未勾选或全选 = 全部源；收起后勾选仍保留
+  - **排重检测**：在检测范围内只测「所有数据源管理」登记簿里没有的新地址，原来检测过的地址一律跳过
+  - **全量检测**：把检测范围内所有地址重新完整检测一遍（带二次确认）
+  - **结果合并**：只检测选中源时，结果文件合并保留未选中源的上次成功结果，不会丢频道
   - **不可用分析**：按大分类（HTTP 错误 / 连接超时 / 连接失败 / 格式内容无效 / 规则过滤 / 深度校验失败…）实时统计失败构成
 - **验证结果**：本次运行验证成功的源，支持按字段搜索（频道/分组/地址/分辨率/深度校验/来源）、全列正倒序、全选 / 播放 / 复制 / 批量重测 / 删除、按搜索结果导出 M3U / TXT / CSV
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败」两个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空
@@ -59,7 +65,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.0.9.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.0.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -96,6 +102,13 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-17（v1.1.0）
+- **改名**：「全量更新」→「全量检测」、「排重更新」→「排重检测」
+- **新增**：「选择源检测」常驻勾选区，可勾选本次要检测的文件源 / 订阅源 / 输入源；勾选后全量检测与排重检测只对选中源单独执行，可全选 / 清空 / 刷新源列表，收起后勾选仍保留
+- **排重逻辑**：只检测登记簿（所有数据源管理）里没有的新地址，原来检测过的地址一律跳过；采集阶段按选中源过滤，链接列表型订阅展开的子订阅跟随父源
+- **结果合并**：选择源检测时，结果文件合并保留未选中源的上次成功结果，不丢频道；验证结果页同步从合并后的 result.json 恢复
+- 界面截图更新为当前版本（含选择源检测展开图），帮助文本、状态文案、启动日志与版本号同步
 
 ### 2026-12-17（v1.0.9）
 - **发布**：按 `1.X.X` 规则统一版本号（原 `v1.9` → `v1.0.9`），重建 Release 与安装包；Info.plist、窗口标题、关于弹框同步显示版本号

@@ -76,9 +76,19 @@ def looks_like_url_list(text: str) -> bool:
 
 
 def collect(
-    config: Config, log: LogFn
+    config: Config, log: LogFn,
+    only_sources: set[str] | None = None,
 ) -> Tuple[List[Tuple[str, str]], int, int, Dict[str, List[str]]]:
-    """返回 [(内容, 来源标签)]、成功/失败数据源数量，以及链接列表展开映射（父 URL → 子 URL 列表）."""
+    """返回 [(内容, 来源标签)]、成功/失败数据源数量，以及链接列表展开映射。
+
+    only_sources 给出本次要采集的源标签（local:<path> / subscribe:<url> / raw）；
+    为空或 None 表示采集全部源。链接列表型订阅展开出的子订阅跟随其父订阅一起采集。
+    """
+    picked = set(only_sources) if only_sources else None
+
+    def allowed(label: str) -> bool:
+        return picked is None or label in picked
+
     blobs: List[Tuple[str, str]] = []
     ok_count = 0
     fail_count = 0
@@ -88,6 +98,8 @@ def collect(
 
     for item in config.sources.get("local_files", []) or []:
         path = config.local_path(str(item))
+        if not allowed(f"local:{path}"):
+            continue
         try:
             blobs.append((decode_bytes(Path(path).read_bytes()), f"local:{path}"))
             ok_count += 1
@@ -97,11 +109,14 @@ def collect(
             log("warn", f"本地源读取失败：{path} ({exc})")
 
     raw = str(config.sources.get("raw_text") or "").strip()
-    if raw:
+    if raw and allowed("raw"):
         blobs.append((raw, "raw"))
         ok_count += 1
 
     urls = [str(u).strip() for u in (config.sources.get("subscribe_urls") or []) if str(u).strip()]
+    urls = [u for u in urls if allowed(f"subscribe:{u}")]
+    if picked is not None:
+        log("info", f"本次只采集选中的 {len(blobs) + len(urls)} 个数据源")
     if not urls:
         return blobs, ok_count, fail_count, expansions
 
