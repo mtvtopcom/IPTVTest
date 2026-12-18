@@ -100,8 +100,10 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 数据保存在 config/all_entries.json；只有在这里手动「删除」才会移除记录。
    · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
      （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
-   · 「导出 ▾」弹窗只按分组选择内容：分组按包含条数降序并显示条数，支持搜索分组、
-     全选 / 清空（只作用于当前过滤结果），不再逐条列出频道，打开更快。
+   · 「导出 ▾」弹窗只按分组选择内容：列表分「分组名 / 有效源（XX 条）」两列，
+     点击表头可在正序 / 倒序间切换（有效源按条数数值排，分组名按名称排），
+     支持搜索分组、全选 / 清空（只作用于当前过滤结果），点击行可勾选/取消，
+     不再逐条列出频道，打开更快。导出顺序跟随当前列表排序。
      支持 TXT / M3U / M3U8 / JSON 四种格式，实时显示将导出条数。
      只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制；
      M3U 与 M3U8 内容相同（#EXTM3U），仅扩展名不同以兼容不同播放器。
@@ -2213,6 +2215,7 @@ class App(tk.Tk):
             "win": win, "base": base, "by_group": {}, "group_order": [],
             "group_labels": {}, "groups": {}, "visible": [],
             "search": tk.StringVar(), "search_job": None,
+            "tree": None, "sort_col": "count", "sort_rev": True,
             "fmt": tk.StringVar(value=getattr(self, "_export_fmt_last", "TXT 文本")),
         }
         win.protocol("WM_DELETE_WINDOW", self._close_all_export)
@@ -2252,10 +2255,17 @@ class App(tk.Tk):
         self._refresh_export_groups()
         win.lift()
 
+    EXPORT_GROUP_COLUMNS = {
+        "sel": ("选", 44),
+        "group": ("分组名", 420),
+        "count": ("有效源", 130),
+    }
+
     def _export_group_panel(self, parent) -> None:
-        """单栏分组勾选区：搜索 + 全选/清空（只作用于当前过滤结果）+ 滚动列表."""
+        """分组列表：分组名 / 有效源两列，点击表头可正序倒序排列."""
         frame = ttk.Labelframe(
-            parent, text="分组（不选 = 全部分组，按包含条数降序）", padding=6)
+            parent, text="分组（不选 = 全部分组；点击表头可正 / 倒序排列）",
+            padding=6)
         frame.pack(fill="both", expand=True)
         head = ttk.Frame(frame)
         head.pack(fill="x", pady=(0, 6))
@@ -2282,22 +2292,97 @@ class App(tk.Tk):
 
         body = ttk.Frame(frame)
         body.pack(fill="both", expand=True)
-        canvas = tk.Canvas(body, background=self.c["text_bg"], highlightthickness=0)
-        vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        inner = ttk.Frame(canvas)
-        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
-        canvas.configure(yscrollcommand=vsb.set)
-        inner.bind(
-            "<Configure>",
-            lambda _e, c=canvas: c.configure(scrollregion=c.bbox("all")),
-        )
-        canvas.bind(
-            "<Configure>",
-            lambda e, c=canvas, i=win_id: c.itemconfigure(i, width=e.width),
-        )
-        canvas.pack(side="left", fill="both", expand=True)
+        tree = ttk.Treeview(
+            body, columns=tuple(self.EXPORT_GROUP_COLUMNS),
+            show="headings", height=15)
+        for col, (title, width) in self.EXPORT_GROUP_COLUMNS.items():
+            anchor = "center" if col == "sel" else "w"
+            tree.column(col, width=width, minwidth=width, anchor=anchor,
+                        stretch=(col == "group"))
+            if col == "sel":
+                tree.heading(col, text=title,
+                             command=self._toggle_all_export_picks)
+            else:
+                tree.heading(col, text=title,
+                             command=lambda c=col: self._sort_export_groups(c))
+        vsb = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        self.exp["group_inner"] = inner
+        tree.bind("<Button-1>", self._on_export_row_click, add="+")
+        self.exp["tree"] = tree
+        self._export_update_headings()
+
+    def _export_update_headings(self) -> None:
+        """在当前排序列的表头显示 ▲ 正序 / ▼ 倒序."""
+        exp = getattr(self, "exp", None)
+        if not exp or exp["tree"] is None:
+            return
+        tree = exp["tree"]
+        for col, (title, _w) in self.EXPORT_GROUP_COLUMNS.items():
+            arrow = ""
+            if col == exp["sort_col"]:
+                arrow = " ▼" if exp["sort_rev"] else " ▲"
+            tree.heading(col, text=title + arrow)
+
+    def _export_sorted_groups(self, groups: list[str]) -> list[str]:
+        """按当前表头排序键排列分组；条数为数值排序，分组名按文本排序."""
+        exp = self.exp
+        by = exp["by_group"]
+        ordered = sorted(groups, key=lambda g: g.casefold())
+        if exp["sort_col"] == "count":
+            return sorted(ordered, key=lambda g: len(by.get(g, ())),
+                          reverse=exp["sort_rev"])
+        return ordered[::-1] if exp["sort_rev"] else ordered
+
+    def _sort_export_groups(self, col: str) -> None:
+        exp = getattr(self, "exp", None)
+        if not exp or exp["tree"] is None or col not in ("group", "count"):
+            return
+        if exp["sort_col"] == col:
+            exp["sort_rev"] = not exp["sort_rev"]
+        else:
+            exp["sort_col"] = col
+            # 条数首次点击倒序（多 → 少），分组名首次点击正序
+            exp["sort_rev"] = (col == "count")
+        self._export_update_headings()
+        self._refresh_export_groups()
+
+    def _on_export_row_click(self, event) -> str | None:
+        """点击任意单元格 = 勾选 / 取消该分组."""
+        exp = getattr(self, "exp", None)
+        if not exp or exp["tree"] is None:
+            return None
+        tree = exp["tree"]
+        # identify_row 在表头区域返回空，天然避开排序表头
+        iid = tree.identify_row(event.y)
+        if not iid:
+            return None
+        group = tree.set(iid, "group")
+        var = exp["groups"].get(group)
+        if var is not None:
+            var.set(not var.get())
+            self._sync_export_checks()
+            self._on_export_groups_changed()
+        return "break"
+
+    def _sync_export_checks(self) -> None:
+        exp = self.exp
+        tree = exp["tree"]
+        if tree is None:
+            return
+        for iid in tree.get_children():
+            group = tree.set(iid, "group")
+            mark = "☑" if exp["groups"].get(group) and exp["groups"][group].get() else "☐"
+            if tree.set(iid, "sel") != mark:
+                tree.set(iid, "sel", mark)
+
+    def _toggle_all_export_picks(self) -> None:
+        visible = self.exp["visible"]
+        picked = sum(1 for g in visible
+                     if self.exp["groups"].get(g)
+                     and self.exp["groups"][g].get())
+        self._set_all_export_picks(picked < len(visible))
 
     def _export_build_index(self) -> None:
         """一次性建立 分组 → 记录 索引，勾选时不再遍历全量数据."""
@@ -2309,6 +2394,9 @@ class App(tk.Tk):
         exp["group_order"] = sorted(
             by, key=lambda g: (-len(by[g]), g.casefold()))
         exp["group_labels"] = {g: f"{g}   ({len(rs)} 条)" for g, rs in by.items()}
+        # 全部预先建好勾选变量：搜索过滤隐藏的分组也能保留勾选状态
+        for group in by:
+            exp["groups"].setdefault(group, tk.BooleanVar(value=False))
         exp["top_state"].configure(
             text=f"可选 {len(exp['base'])} 条 · {len(by)} 个分组",
             foreground=self.c["ok"])
@@ -2325,7 +2413,7 @@ class App(tk.Tk):
         exp["search_job"] = self.after(160, self._refresh_export_groups)
 
     def _refresh_export_groups(self) -> None:
-        """按搜索词重建可见的分组勾选框；已勾选状态保留（含被过滤隐藏的分组）."""
+        """按搜索词与当前表头排序重建两列分组列表；勾选状态保留."""
         exp = getattr(self, "exp", None)
         if not exp or not exp["win"].winfo_exists():
             return
@@ -2333,28 +2421,19 @@ class App(tk.Tk):
         term = (exp["search"].get() or "").strip().casefold()
         visible = [g for g in exp["group_order"]
                    if not term or term in g.casefold()]
-        exp["visible"] = visible
-        inner = exp["group_inner"]
-        for child in inner.winfo_children():
-            child.destroy()
-        for group in visible:
-            var = exp["groups"].get(group)
-            if var is None:
-                var = tk.BooleanVar(value=False)
-                exp["groups"][group] = var
-            tk.Checkbutton(
-                inner, text=exp["group_labels"][group], variable=var,
-                command=self._on_export_groups_changed,
-                background=self.c["text_bg"], foreground=self.c["text_fg"],
-                activebackground=self.c["text_bg"],
-                activeforeground=self.c["text_fg"],
-                selectcolor=self.c["text_bg"], highlightthickness=0,
-                anchor="w", font=("Menlo", 11),
-            ).pack(fill="x", pady=1)
+        ordered = self._export_sorted_groups(visible)
+        exp["visible"] = ordered
+        tree = exp["tree"]
+        tree.delete(*tree.get_children())
+        for group in ordered:
+            tree.insert("", "end", values=(
+                "☐", group, f"{len(exp['by_group'][group])} 条"))
+        self._sync_export_checks()
         self._on_export_groups_changed()
 
     def _on_export_groups_changed(self) -> None:
         exp = self.exp
+        self._sync_export_checks()
         total = len(exp["groups"])
         picked = sum(1 for v in exp["groups"].values() if v.get())
         text = (f"已选 {picked} / {total} 个分组"
@@ -2378,11 +2457,11 @@ class App(tk.Tk):
         if not exp or not exp["win"].winfo_exists():
             return []
         groups = {k for k, v in exp["groups"].items() if v.get()}
-        if not groups:
-            return list(exp["base"])
+        # 未勾选 = 全部分组；导出顺序始终跟随当前列表排序
+        selected = groups or set(exp["by_group"])
         out: list[dict] = []
-        for group in exp["group_order"]:
-            if group in groups:
+        for group in self._export_sorted_groups(list(exp["by_group"])):
+            if group in selected:
                 out.extend(exp["by_group"].get(group, ()))
         return out
 

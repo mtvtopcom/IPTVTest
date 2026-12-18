@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.2](https://img.shields.io/badge/Release-v1.1.2-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.3](https://img.shields.io/badge/Release-v1.1.3-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -31,7 +31,7 @@
 
 ![所有数据源管理页](docs/screenshots/04-all-sources.png)
 
-**按分组导出**：分组按条数降序、可搜索，支持 TXT / M3U / M3U8 / JSON
+**按分组导出**：分组名 / 有效源两列表格，表头可正倒序，支持 TXT / M3U / M3U8 / JSON
 
 ![导出弹窗](docs/screenshots/07-export.png)
 
@@ -51,7 +51,7 @@
 - **验证结果**：本次运行验证成功的源，支持按字段搜索（频道/分组/地址/分辨率/深度校验/来源）、全列正倒序、全选 / 播放 / 复制 / 批量重测 / 删除、按搜索结果导出 M3U / TXT / CSV
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败」两个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空
   - **分组名统一**：解析时去掉 emoji 图标与标点，只保留文字 / 数字 / 字母（`☘️浙江频道`→`浙江频道`、`🌊港·澳·台`→`港澳台`、`VOD Movies (EN)`→`VOD Movies EN`）；同名分组自动合并。历史数据在启动时迁移一次，写回前自动备份 `.bak`，页面分组列与导出文件同步生效
-  - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；分组按包含条数降序并显示条数，支持搜索分组、全选 / 清空（只作用于当前过滤结果）。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
+  - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
 - **深度校验**：HTTP 流探测之外，用 ffprobe 抓取分片解析真实分辨率、编码等信息；同时统计延迟、速率
 
@@ -71,7 +71,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.2.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.3.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -108,6 +108,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-18（v1.1.3）
+- **导出列表重做**：分组勾选区从单列勾选框改为两列表格 —— 「分组名」与「有效源（XX 条）」，另保留行首「选」列；点击表头可在正序 / 倒序间切换，有效源按条数**数值**排序、分组名按名称排序，当前排序列显示 ▲ / ▼ 箭头，默认按有效源条数倒序
+- **排序联动**：排序后勾选状态、搜索过滤与全选 / 清空保持正确（全选 / 清空仍只作用于当前过滤结果）；点击行任意单元格可勾选 / 取消，点「选」表头可整体全选 / 清空；**导出顺序跟随当前列表排序**，未勾选分组（= 全部）时也按排序输出
+- **性能**：改为 Treeview 行插入，实测 25341 条记录 / 228 个分组弹窗打开约 0.19 秒（上一版 1.2 秒），整表重排约 0.002 秒
+- 帮助文本、界面截图（07-export.png 更新为表格版）与版本号同步
 
 ### 2026-12-18（v1.1.2）
 - **性能优化**：导出弹窗改为**只选分组**，不再逐条列出分组内的频道；去掉频道勾选栏、频道联动与全量频道控件构造，大数据量（实测 25341 条 / 228 个分组）打开约 1.2 秒；改用「分组 → 记录」索引，勾选时不再遍历全量数据
