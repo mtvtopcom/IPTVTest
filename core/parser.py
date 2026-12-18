@@ -6,6 +6,7 @@ import re
 from typing import List, Tuple
 from urllib.parse import urlparse
 
+from .groups import clean_group  # noqa: E402
 from .models import Entry
 
 TAG_RE = re.compile(r'([\w-]+)="([^"]*)"')
@@ -109,7 +110,7 @@ def parse_m3u(text: str, source: str = "local") -> List[Entry]:
             name = clean_name(display or attrs.get("tvg-name") or "")
             pending = {
                 "name": name,
-                "group": (attrs.get("group-title") or "").strip(),
+                "group": clean_group(attrs.get("group-title") or ""),
                 "logo": (attrs.get("tvg-logo") or "").strip(),
                 "headers": {},
             }
@@ -150,7 +151,7 @@ def parse_txt(text: str, source: str = "local") -> List[Entry]:
         if not line or line.startswith("#") or line.startswith("//"):
             continue
         if re.search(r"[,，]\s*#genre#\s*$", line, re.I):
-            group = re.split(r"[,，]", line, maxsplit=1)[0].strip()
+            group = clean_group(re.split(r"[,，]", line, maxsplit=1)[0])
             continue
 
         name, rest = "", line

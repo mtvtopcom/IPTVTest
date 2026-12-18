@@ -6,6 +6,7 @@ import copy
 import json
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,6 +25,7 @@ from core.config import DEFAULT_SETTINGS, Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.checker import check_entry  # noqa: E402
 from core.fetcher import decode_bytes  # noqa: E402
+from core.groups import clean_group, group_label  # noqa: E402
 from core.models import Entry  # noqa: E402
 from core.parser import parse_auto  # noqa: E402
 from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
@@ -96,9 +98,12 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 设计与验证结果页一致：搜索（全部/频道/分组/地址/来源/最新状态）、全选、
      播放、复制、重测、删除、行首勾选列、横向滚动与悬浮提示。
    · 数据保存在 config/all_entries.json；只有在这里手动「删除」才会移除记录。
-   · 「导出 ▾」弹窗可按分组、频道勾选需要的源（不选 = 全部，频道按分组联动），
+   · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
+     （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
+   · 「导出 ▾」弹窗只按分组选择内容：分组按包含条数降序并显示条数，支持搜索分组、
+     全选 / 清空（只作用于当前过滤结果），不再逐条列出频道，打开更快。
      支持 TXT / M3U / M3U8 / JSON 四种格式，实时显示将导出条数。
-     只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组 / 频道选择限制；
+     只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制；
      M3U 与 M3U8 内容相同（#EXTM3U），仅扩展名不同以兼容不同播放器。
 
 5. 设置
@@ -1155,8 +1160,9 @@ class App(tk.Tk):
         return times
 
     def _normalize_verified(self, record: dict, from_disk: bool = False) -> dict:
-        """补齐首次验证成功时间 / 最新验证成功时间."""
+        """补齐首次验证成功时间 / 最新验证成功时间；分组名统一去掉图标 / 符号."""
         rec = dict(record)
+        rec["group"] = clean_group(rec.get("group"))
         url = rec.get("url") or ""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if from_disk:
@@ -1175,7 +1181,7 @@ class App(tk.Tk):
     def _verified_values(self, record: dict) -> tuple:
         return (
             record.get("name") or "-",
-            record.get("group") or "-",
+            group_label(record.get("group")),
             record.get("url") or "-",
             f"{record.get('delay_ms', 0):.0f}" if record.get("delay_ms") else "-",
             f"{record.get('speed_kbs', 0):.1f}" if record.get("speed_kbs") else "-",
@@ -1243,10 +1249,19 @@ class App(tk.Tk):
                     self._reload_verified_from_disk()
                     return
                 data = json.loads(state.read_text(encoding="utf-8"))
+                records = data.get("records") or []
+                dirty = sum(1 for r in records
+                            if clean_group(r.get("group")) != (r.get("group") or ""))
                 self._set_verified_records(
-                    data.get("records") or [],
+                    records,
                     f"已载入本机验证数据（{data.get('updated_at') or '时间未知'}）",
                 )
+                if dirty:
+                    # 一次性迁移：备份原文件后写回清洗后的分组名
+                    self._backup_before_migration(state)
+                    self._save_verified_state()
+                    self.log("info", f"已整理验证数据中 {dirty} 条分组名"
+                                     f"（去掉图标 / 符号），原文件备份为 {state.name}.bak")
                 return
             except Exception as exc:
                 self.log("warn", f"读取本机验证数据失败，改读上次结果：{exc}")
@@ -1271,7 +1286,7 @@ class App(tk.Tk):
                         continue
                     records.append({
                         "name": channel.get("name") or "",
-                        "group": channel.get("group") or "",
+                        "group": clean_group(channel.get("group")),
                         "logo": channel.get("logo") or "",
                         "url": source.get("url") or "",
                         "headers": source.get("headers") or {},
@@ -1631,7 +1646,7 @@ class App(tk.Tk):
             for rec in records:
                 entry = Entry(
                     name=rec.get("name") or "", url=rec.get("url") or "",
-                    group=rec.get("group") or "",
+                    group=clean_group(rec.get("group")),
                     source=rec.get("source") or "retest",
                     logo=rec.get("logo") or "",
                     headers=rec.get("headers") or {},
@@ -1687,7 +1702,7 @@ class App(tk.Tk):
             entry = SimpleNamespace(
                 name=item.get("name") or "未命名频道",
                 url=item.get("url") or "",
-                group=item.get("group") or "",
+                group=clean_group(item.get("group")),
                 logo=item.get("logo") or "",
                 headers=item.get("headers") or {},
                 key="",
@@ -1749,16 +1764,35 @@ class App(tk.Tk):
     def _all_state_path(self) -> Path:
         return self.config_obj.config_dir / "all_entries.json"
 
+    def _backup_before_migration(self, path: Path) -> None:
+        """历史分组名迁移前留一份原文件（.bak），避免清洗写回无法回退."""
+        try:
+            shutil.copy2(path, path.with_name(path.name + ".bak"))
+        except OSError as exc:
+            self.log("warn", f"备份 {path.name} 失败：{exc}")
+
     def _load_all_records(self) -> None:
         path = self._all_state_path()
         if not path.is_file():
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            dirty = 0
             for rec in data.get("records") or []:
                 url = rec.get("url") or ""
-                if url:
-                    self.all_records[url] = rec
+                if not url:
+                    continue
+                cleaned = clean_group(rec.get("group"))
+                if cleaned != (rec.get("group") or ""):
+                    rec["group"] = cleaned
+                    dirty += 1
+                self.all_records[url] = rec
+            if dirty:
+                self._backup_before_migration(path)
+                self._save_all_records()
+                self.log("info", f"已整理 {dirty} 条记录的分组名"
+                                 f"（去掉图标 / 符号，同名分组已合并），"
+                                 f"原文件备份为 {path.name}.bak")
             self._sync_all_from_result()
             self._rebuild_all_trees()
             self.log("info", f"已载入历史数据记录 {len(self.all_records)} 条")
@@ -1806,7 +1840,7 @@ class App(tk.Tk):
                 last_at = source.get("last_ok_at") or updated_at
                 self.all_records[url] = {
                     "name": channel.get("name") or "",
-                    "group": channel.get("group") or "",
+                    "group": clean_group(channel.get("group")),
                     "url": url,
                     "source": source.get("source") or "",
                     "headers": source.get("headers") or {},
@@ -1832,7 +1866,7 @@ class App(tk.Tk):
         rec = self.all_records.get(url)
         if rec is None:
             rec = {
-                "name": entry.name or "", "group": entry.group or "",
+                "name": entry.name or "", "group": clean_group(entry.group),
                 "url": url, "source": entry.source or "",
                 "headers": dict(entry.headers or {}),
                 "ok_count": 0, "fail_count": 0,
@@ -1844,7 +1878,7 @@ class App(tk.Tk):
             if entry.name:
                 rec["name"] = entry.name
             if entry.group:
-                rec["group"] = entry.group
+                rec["group"] = clean_group(entry.group)
             if entry.source:
                 rec["source"] = entry.source
             if entry.headers and not rec.get("headers"):
@@ -1870,7 +1904,7 @@ class App(tk.Tk):
     def _all_values(self, rec: dict) -> tuple:
         return (
             rec.get("name") or "-",
-            rec.get("group") or "-",
+            group_label(rec.get("group")),
             rec.get("url") or "-",
             str(rec.get("ok_count") or 0),
             str(rec.get("fail_count") or 0),
@@ -1965,7 +1999,7 @@ class App(tk.Tk):
         footer = ttk.Frame(outer, padding=(0, 8, 0, 0))
         footer.pack(fill="x")
         self.lbl_all_hint = ttk.Label(
-            footer, text="数据按 URL 归并；点击表头可正/倒序排序；「导出 ▾」可按分组 / 频道选择内容",
+            footer, text="数据按 URL 归并；点击表头可正/倒序排序；「导出 ▾」按分组选择内容",
             foreground=self.c["ok"],
         )
         self.lbl_all_hint.pack(side="left")
@@ -2039,6 +2073,8 @@ class App(tk.Tk):
         for key in keys:
             if key == "status":
                 values.append(rec.get("last_status") or "未验证")
+            elif key == "group":
+                values.append(group_label(rec.get("group")))
             else:
                 values.append(str(rec.get(key) or ""))
         haystack = " ".join(values).casefold()
@@ -2149,12 +2185,8 @@ class App(tk.Tk):
 
     @staticmethod
     def _export_group_of(rec: dict) -> str:
-        return (rec.get("group") or "未分组").strip() or "未分组"
-
-    @classmethod
-    def _export_channel_key(cls, rec: dict) -> str:
-        name = (rec.get("name") or "未命名频道").strip() or "未命名频道"
-        return f"{cls._export_group_of(rec)}\x1f{name}"
+        """分组键：清洗掉图标 / 符号后的名字，空分组统一为「未分组」."""
+        return group_label(rec.get("group"))
 
     def _open_all_export(self) -> None:
         exp = getattr(self, "exp", None)
@@ -2172,37 +2204,34 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("导出所有数据源")
         win.transient(self)
-        win.minsize(720, 520)
-        w, h = 840, 600
+        win.minsize(700, 520)
+        w, h = 780, 600
         x = max(0, self.winfo_rootx() + (self.winfo_width() - w) // 2)
         y = max(0, self.winfo_rooty() + (self.winfo_height() - h) // 2)
         win.geometry(f"{w}x{h}+{x}+{y}")
         self.exp = {
-            "win": win, "base": base,
-            "groups": {}, "channels": {},
-            "group_labels": {}, "channel_labels": {},
+            "win": win, "base": base, "by_group": {}, "group_order": [],
+            "group_labels": {}, "groups": {}, "visible": [],
+            "search": tk.StringVar(), "search_job": None,
             "fmt": tk.StringVar(value=getattr(self, "_export_fmt_last", "TXT 文本")),
         }
         win.protocol("WM_DELETE_WINDOW", self._close_all_export)
 
         top = ttk.Frame(win, padding=(12, 10, 12, 6))
         top.pack(fill="x")
-        ttk.Label(top, text="导出所有数据源 · 按分组 / 频道选择内容",
+        ttk.Label(top, text="导出所有数据源 · 按分组选择内容",
                   style="Module.TLabel").pack(side="left")
         self.exp["top_state"] = ttk.Label(top, text="", foreground=self.c["ok"])
         self.exp["top_state"].pack(side="right")
         ttk.Label(
             win,
-            text="导出范围：验证成功的源 → 当前搜索结果 → 列表中勾选的行（有勾选时）→ 下方分组 / 频道选择",
-            foreground=self.c["muted"], wraplength=800, justify="left",
+            text="导出范围：验证成功的源 → 当前搜索结果 → 列表中勾选的行（有勾选时）→ 下方分组选择",
+            foreground=self.c["muted"], wraplength=750, justify="left",
         ).pack(fill="x", padx=12, pady=(0, 6))
 
         mid = ttk.Frame(win, padding=(12, 0))
         mid.pack(fill="both", expand=True)
-        group_col = self._export_check_column(mid, "分组（不选 = 全部分组）", "group")
-        channel_col = self._export_check_column(mid, "频道（不选 = 全部频道）", "channel")
-        group_col.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        channel_col.pack(side="left", fill="both", expand=True)
+        self._export_group_panel(mid)
 
         bottom = ttk.Frame(win, padding=(12, 10))
         bottom.pack(fill="x")
@@ -2212,30 +2241,45 @@ class App(tk.Tk):
             values=tuple(self.EXPORT_FORMATS),
         )
         fmt_box.pack(side="left", padx=(6, 16))
-        self.exp["count"] = ttk.Label(
-            bottom, text="", foreground=self.c["ok"])
+        self.exp["count"] = ttk.Label(bottom, text="", foreground=self.c["ok"])
         self.exp["count"].pack(side="left")
         ttk.Button(bottom, text="导出…", style="Accent.TButton",
                    command=self._do_all_export).pack(side="right")
         ttk.Button(bottom, text="取消",
                    command=self._close_all_export).pack(side="right", padx=(0, 8))
 
+        self._export_build_index()
         self._refresh_export_groups()
         win.lift()
 
-    def _export_check_column(self, parent, title: str, which: str):
-        """一栏可滚动的勾选区；which 为 group / channel."""
-        frame = ttk.Labelframe(parent, text=title, padding=6)
+    def _export_group_panel(self, parent) -> None:
+        """单栏分组勾选区：搜索 + 全选/清空（只作用于当前过滤结果）+ 滚动列表."""
+        frame = ttk.Labelframe(
+            parent, text="分组（不选 = 全部分组，按包含条数降序）", padding=6)
+        frame.pack(fill="both", expand=True)
         head = ttk.Frame(frame)
         head.pack(fill="x", pady=(0, 6))
+        ttk.Label(head, text="搜索分组").pack(side="left")
+        search_entry = tk.Entry(
+            head, textvariable=self.exp["search"], width=20,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            highlightcolor=self.c["sel_bg"], relief="flat", borderwidth=0,
+            font=("Menlo", 12),
+        )
+        search_entry.pack(side="left", padx=(6, 12), ipady=3)
+        self._bind_entry_menu(search_entry)
+        self.exp["search"].trace_add("write", self._on_export_search_changed)
         ttk.Button(head, text="全选",
-                   command=lambda: self._set_all_export_picks(which, True)).pack(
-                       side="left")
+                   command=lambda: self._set_all_export_picks(True)).pack(side="left")
         ttk.Button(head, text="清空",
-                   command=lambda: self._set_all_export_picks(which, False)).pack(
+                   command=lambda: self._set_all_export_picks(False)).pack(
                        side="left", padx=(8, 0))
-        state = ttk.Label(head, text="", foreground=self.c["ok"])
-        state.pack(side="right")
+        self.exp["group_state"] = ttk.Label(head, text="", foreground=self.c["ok"])
+        self.exp["group_state"].pack(side="right")
+
         body = ttk.Frame(frame)
         body.pack(fill="both", expand=True)
         canvas = tk.Canvas(body, background=self.c["text_bg"], highlightthickness=0)
@@ -2253,108 +2297,100 @@ class App(tk.Tk):
         )
         canvas.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
-        self.exp[f"{which}_inner"] = inner
-        self.exp[f"{which}_state"] = state
-        return frame
+        self.exp["group_inner"] = inner
 
-    def _export_checkboxes(self, which: str, labels: dict, command) -> None:
-        inner = self.exp[f"{which}_inner"]
+    def _export_build_index(self) -> None:
+        """一次性建立 分组 → 记录 索引，勾选时不再遍历全量数据."""
+        exp = self.exp
+        by: dict[str, list[dict]] = {}
+        for rec in exp["base"]:
+            by.setdefault(self._export_group_of(rec), []).append(rec)
+        exp["by_group"] = by
+        exp["group_order"] = sorted(
+            by, key=lambda g: (-len(by[g]), g.casefold()))
+        exp["group_labels"] = {g: f"{g}   ({len(rs)} 条)" for g, rs in by.items()}
+        exp["top_state"].configure(
+            text=f"可选 {len(exp['base'])} 条 · {len(by)} 个分组",
+            foreground=self.c["ok"])
+
+    def _on_export_search_changed(self, *_args) -> None:
+        exp = getattr(self, "exp", None)
+        if not exp:
+            return
+        if exp["search_job"]:
+            try:
+                self.after_cancel(exp["search_job"])
+            except (tk.TclError, ValueError):
+                pass
+        exp["search_job"] = self.after(160, self._refresh_export_groups)
+
+    def _refresh_export_groups(self) -> None:
+        """按搜索词重建可见的分组勾选框；已勾选状态保留（含被过滤隐藏的分组）."""
+        exp = getattr(self, "exp", None)
+        if not exp or not exp["win"].winfo_exists():
+            return
+        exp["search_job"] = None
+        term = (exp["search"].get() or "").strip().casefold()
+        visible = [g for g in exp["group_order"]
+                   if not term or term in g.casefold()]
+        exp["visible"] = visible
+        inner = exp["group_inner"]
         for child in inner.winfo_children():
             child.destroy()
-        for key, label in labels.items():
-            var = self.exp[f"{which}s"].get(key)
+        for group in visible:
+            var = exp["groups"].get(group)
             if var is None:
                 var = tk.BooleanVar(value=False)
-                self.exp[f"{which}s"][key] = var
+                exp["groups"][group] = var
             tk.Checkbutton(
-                inner, text=label, variable=var, command=command,
+                inner, text=exp["group_labels"][group], variable=var,
+                command=self._on_export_groups_changed,
                 background=self.c["text_bg"], foreground=self.c["text_fg"],
                 activebackground=self.c["text_bg"],
                 activeforeground=self.c["text_fg"],
                 selectcolor=self.c["text_bg"], highlightthickness=0,
                 anchor="w", font=("Menlo", 11),
             ).pack(fill="x", pady=1)
-        for key in list(self.exp[f"{which}s"]):
-            if key not in labels:
-                del self.exp[f"{which}s"][key]
-
-    def _refresh_export_groups(self) -> None:
-        exp = self.exp
-        groups = sorted({self._export_group_of(r) for r in exp["base"]})
-        exp["group_labels"] = {g: g for g in groups}
-        self._export_checkboxes("group", exp["group_labels"],
-                                self._on_export_groups_changed)
         self._on_export_groups_changed()
-
-    def _refresh_export_channels(self) -> None:
-        exp = self.exp
-        groups = {k for k, v in exp["groups"].items() if v.get()}
-        recs = [r for r in exp["base"]
-                if not groups or self._export_group_of(r) in groups]
-        keys = sorted({self._export_channel_key(r) for r in recs})
-        by_name: dict = {}
-        for key in keys:
-            by_name.setdefault(key.split("\x1f", 1)[1], []).append(key)
-        labels = {}
-        for key in keys:
-            group, name = key.split("\x1f", 1)
-            labels[key] = (f"{name}（{group}）" if len(by_name[name]) > 1
-                           else name)
-        exp["channel_labels"] = labels
-        self._export_checkboxes("channel", labels,
-                                self._on_export_channels_changed)
-        self._on_export_channels_changed()
 
     def _on_export_groups_changed(self) -> None:
         exp = self.exp
-        picked = sum(1 for v in exp["groups"].values() if v.get())
         total = len(exp["groups"])
-        exp["group_state"].configure(
-            text=(f"已选 {picked} / {total}" if picked else f"全部 {total} 个分组"),
-            foreground=self.c["ok"])
-        self._refresh_export_channels()
-
-    def _on_export_channels_changed(self) -> None:
-        exp = self.exp
-        picked = sum(1 for v in exp["channels"].values() if v.get())
-        total = len(exp["channels"])
-        exp["channel_state"].configure(
-            text=(f"已选 {picked} / {total}" if picked else f"全部 {total} 个频道"),
-            foreground=self.c["ok"])
+        picked = sum(1 for v in exp["groups"].values() if v.get())
+        text = (f"已选 {picked} / {total} 个分组"
+                if picked else f"全部 {total} 个分组")
+        if len(exp["visible"]) != total:
+            text += f"（当前显示 {len(exp['visible'])} 个）"
+        exp["group_state"].configure(text=text, foreground=self.c["ok"])
         self._export_update_count()
 
-    def _set_all_export_picks(self, which: str, value: bool) -> None:
-        for var in self.exp[f"{which}s"].values():
-            var.set(value)
-        if which == "group":
-            self._on_export_groups_changed()
-        else:
-            self._on_export_channels_changed()
+    def _set_all_export_picks(self, value: bool) -> None:
+        """全选 / 清空只作用于当前搜索过滤出来的分组."""
+        for group in self.exp["visible"]:
+            var = self.exp["groups"].get(group)
+            if var is not None:
+                var.set(value)
+        self._on_export_groups_changed()
 
     def _export_selected_records(self) -> list[dict]:
-        """在基础范围上叠加弹窗中的分组 / 频道选择（未勾选 = 全部）."""
+        """基础范围 + 分组选择（未勾选 = 全部）；用索引合并，不遍历全量."""
         exp = getattr(self, "exp", None)
         if not exp or not exp["win"].winfo_exists():
             return []
         groups = {k for k, v in exp["groups"].items() if v.get()}
-        channels = {k for k, v in exp["channels"].items() if v.get()}
-        return [
-            r for r in exp["base"]
-            if (not groups or self._export_group_of(r) in groups)
-            and (not channels or self._export_channel_key(r) in channels)
-        ]
+        if not groups:
+            return list(exp["base"])
+        out: list[dict] = []
+        for group in exp["group_order"]:
+            if group in groups:
+                out.extend(exp["by_group"].get(group, ()))
+        return out
 
     def _export_update_count(self) -> None:
-        exp = self.exp
         n = len(self._export_selected_records())
-        exp["count"].configure(
+        self.exp["count"].configure(
             text=f"将导出 {n} 条可用源",
             foreground=self.c["ok"] if n else self.c["warn"])
-        exp["top_state"].configure(
-            text=(f"可选 {len(exp['base'])} 条 · "
-                  f"{len(exp['group_labels'])} 个分组 · "
-                  f"{len(exp['channel_labels'])} 个频道"),
-            foreground=self.c["ok"])
 
     def _render_all_export(self, records: list[dict], fmt: str) -> str:
         """TXT/M3U/M3U8 复用 writer 渲染，JSON 输出登记簿明细."""
@@ -2366,7 +2402,7 @@ class App(tk.Tk):
                 "entries": [
                     {
                         "name": r.get("name") or "",
-                        "group": r.get("group") or "",
+                        "group": clean_group(r.get("group")),
                         "url": r.get("url") or "",
                         "source": r.get("source") or "",
                         "headers": r.get("headers") or {},
@@ -2382,7 +2418,7 @@ class App(tk.Tk):
         views = []
         for r in records:
             name = (r.get("name") or "未命名频道").strip() or "未命名频道"
-            group = r.get("group") or ""
+            group = clean_group(r.get("group"))
             entry = SimpleNamespace(
                 name=name, url=r.get("url") or "", group=group, logo="",
                 headers=r.get("headers") or {}, key=f"{group}\x1f{name}",
@@ -2401,7 +2437,7 @@ class App(tk.Tk):
         records = self._export_selected_records()
         if not records:
             messagebox.showwarning(
-                "无内容可导出", "当前分组 / 频道选择下没有可导出的源。",
+                "无内容可导出", "当前分组选择下没有可导出的源。",
                 parent=self.exp["win"])
             return
         fmt_label = self.exp["fmt"].get()
@@ -2432,8 +2468,14 @@ class App(tk.Tk):
 
     def _close_all_export(self) -> None:
         exp = getattr(self, "exp", None)
-        if exp and exp["win"].winfo_exists():
-            exp["win"].destroy()
+        if exp:
+            if exp["search_job"]:
+                try:
+                    self.after_cancel(exp["search_job"])
+                except (tk.TclError, ValueError):
+                    pass
+            if exp["win"].winfo_exists():
+                exp["win"].destroy()
         self.exp = None
 
     def _on_all_click(self, event, tree) -> str | None:
@@ -2551,7 +2593,7 @@ class App(tk.Tk):
             for rec in records:
                 entry = Entry(
                     name=rec.get("name") or "", url=rec.get("url") or "",
-                    group=rec.get("group") or "",
+                    group=clean_group(rec.get("group")),
                     source=rec.get("source") or "retest",
                     headers=rec.get("headers") or {},
                 )

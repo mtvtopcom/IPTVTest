@@ -13,3 +13,6 @@ logs/
 # 大体积二进制与打包产物
 bin/
 dist/
+
+# WorkBuddy 媒体引用（界面展示时自动生成，非项目文件）
+*.miora
