@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.3](https://img.shields.io/badge/Release-v1.1.3-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.4](https://img.shields.io/badge/Release-v1.1.4-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -54,6 +54,7 @@
   - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
 - **深度校验**：HTTP 流探测之外，用 ffprobe 抓取分片解析真实分辨率、编码等信息；同时统计延迟、速率
+- **统一白天主题**：取消自动跟随 macOS 深浅色外观的双主题，五个页面与所有弹窗固定同一套浅色配色（浅灰面板 / 白底深字 / 蓝绿强调色），系统切到深色模式也不会变色
 
 ## 快速开始
 
@@ -71,7 +72,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.3.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.4.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -108,6 +109,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-18（v1.1.4）
+- **取消昼夜主题模式**：删除按 macOS 系统外观切换深浅两套色板的逻辑，界面统一固定为白天主题；五个页面（数据源 / 单次运行 / 验证结果 / 所有数据源管理 / 设置）与所有弹窗（导出、添加订阅源、清空确认、使用说明、悬浮提示）共用一套浅色配色，系统深色模式下也不再出现深灰面板 + 白色输入框的混搭
+- **配色统一**：`gui.py` 用 `LIGHT_PALETTE` 定义固定浅色色板（浅灰面板 `#ececec`、白底深字、蓝绿/砖红语义色），option database 覆盖 Text / Entry / Listbox / Canvas / Frame / Label / Checkbutton / Menu / Toplevel；ttk 的 TFrame / TLabel / TLabelframe / Notebook / Treeview / Treeview.Heading / Entry / Combobox 等样式全部显式固定浅色，表格选中、标签与状态色同步
+- **外观锁定**：Tk 9 的 `::tk::unsupported::MacWindowStyle appearance <win> aqua` 逐窗口锁定浅色 Aqua，打包版 Info.plist 另加 `NSRequiresAquaSystemAppearance`，双层保证原生按钮、标签页与滚动条按白天主题绘制；源码直接 `python3 gui.py` 运行同样生效
+- 界面截图在深色系统下重新拍摄核验，版本号与帮助文本同步
 
 ### 2026-12-18（v1.1.3）
 - **导出列表重做**：分组勾选区从单列勾选框改为两列表格 —— 「分组名」与「有效源（XX 条）」，另保留行首「选」列；点击表头可在正序 / 倒序间切换，有效源按条数**数值**排序、分组名按名称排序，当前排序列显示 ▲ / ▼ 箭头，默认按有效源条数倒序

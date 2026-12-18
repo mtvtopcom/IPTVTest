@@ -33,6 +33,7 @@ from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
 HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
 页面按使用流程排列：数据源 → 单次运行 → 验证结果 → 所有数据源管理 → 设置。
+界面统一采用白天主题，不随 macOS 深色 / 浅色外观切换。
 
 1. 数据源
    · 顶部状态栏显示当前生效的「文件源 / 订阅源 / 输入源」数量与条数。
@@ -197,59 +198,85 @@ class App(tk.Tk):
             self._toggle_api(start=True)
 
     # ---------- 界面骨架 ----------
-    def _init_palette(self) -> None:
-        """跟随 macOS 实时外观选一套配色.
+    LIGHT_PALETTE = {
+        "text_bg": "#ffffff", "text_fg": "#22221f", "caret": "#111111",
+        "sel_bg": "#316ac5", "sel_fg": "#ffffff",
+        "list_bg": "#ffffff", "list_fg": "#22221f",
+        "muted": "#5f5e5a", "ok": "#0f6e56", "warn": "#a32d2d",
+        "frame_fg": "#2c2c2a", "panel": "#ececec",
+        "btn_bg": "#e4e4e1", "btn_fg": "#1d1d1b",
+        "btn_active": "#d3d3cf", "accent_bg": "#2f6f9e",
+        "accent_active": "#3a82b8", "accent_fg": "#ffffff",
+        "border": "#c9c9c5", "head_bg": "#f6f6f4", "head_fg": "#2c2c2a",
+        "tree_alt": "#f7f7f5", "tab_bg": "#e2e2de",
+    }
 
-        Tk 9 在深色模式下 tk.Text 的默认前景是白色；若再把背景硬编码成
-        白色，就会出现「粘贴进去了却看不见」的白底白字。这里让所有原生
-        控件显式配色，两套主题下都保持高对比。
+    def _init_palette(self) -> None:
+        """固定「白天主题」配色，不再跟随 macOS 深浅色外观.
+
+        过去按系统外观在两套色板间切换，深色系统下页面、表格与弹窗
+        会出现不同深浅的混搭。现在所有 tk 原生控件显式取这套浅色色值，
+        ttk 样式在 _build_style() 里同样固定为浅色；打包版另由
+        Info.plist 的 NSRequiresAquaSystemAppearance 让原生 aqua 控件
+        也始终以浅色外观绘制。
         """
-        dark = False
+        self.dark = False
+        self.c = dict(self.LIGHT_PALETTE)
+        self.configure(background=self.c["panel"])
+        # option database 兜底：后续新建的原生控件也拿到同一套配色
+        options = (
+            ("*Text.background", self.c["text_bg"]),
+            ("*Text.foreground", self.c["text_fg"]),
+            ("*Text.insertBackground", self.c["caret"]),
+            ("*Text.selectBackground", self.c["sel_bg"]),
+            ("*Text.selectForeground", self.c["sel_fg"]),
+            ("*Listbox.background", self.c["list_bg"]),
+            ("*Listbox.foreground", self.c["list_fg"]),
+            ("*Listbox.selectBackground", self.c["sel_bg"]),
+            ("*Listbox.selectForeground", self.c["sel_fg"]),
+            ("*Entry.background", self.c["text_bg"]),
+            ("*Entry.foreground", self.c["text_fg"]),
+            ("*Entry.insertBackground", self.c["caret"]),
+            ("*Entry.selectBackground", self.c["sel_bg"]),
+            ("*Entry.selectForeground", self.c["sel_fg"]),
+            ("*Canvas.background", self.c["panel"]),
+            ("*Frame.background", self.c["panel"]),
+            ("*Label.background", self.c["panel"]),
+            ("*Label.foreground", self.c["text_fg"]),
+            ("*Checkbutton.background", self.c["panel"]),
+            ("*Checkbutton.foreground", self.c["text_fg"]),
+            ("*Checkbutton.selectColor", self.c["text_bg"]),
+            ("*Toplevel.background", self.c["panel"]),
+            ("*Menu.background", self.c["head_bg"]),
+            ("*Menu.foreground", self.c["text_fg"]),
+            ("*Menu.activeBackground", self.c["sel_bg"]),
+            ("*Menu.activeForeground", self.c["sel_fg"]),
+        )
+        for key, value in options:
+            self.option_add(key, value)
+        self._force_light_appearance(self)
+
+    @staticmethod
+    def _force_light_appearance(widget) -> None:
+        """把 macOS 上的 Tk 窗口锁定为浅色 Aqua 外观.
+
+        Tk 9 的 ::tk::unsupported::MacWindowStyle 支持逐窗口 appearance，
+        传 aqua 后原生 ttk/菜单栏也按白天主题绘制；旧版 Tk 或别的平台
+        会抛 TclError，此时由显式色板与 Info.plist 兜底。
+        """
         try:
-            rgb = self.winfo_rgb("systemWindowBackgroundColor")
-            dark = sum(rgb) / 3 < 32768
-        except (tk.TclError, ValueError, TypeError):
-            try:
-                out = subprocess.run(
-                    ["defaults", "read", "-g", "AppleInterfaceStyle"],
-                    capture_output=True, text=True, timeout=2,
-                )
-                dark = out.returncode == 0 and "dark" in out.stdout.lower()
-            except (OSError, subprocess.SubprocessError):
-                pass
-        self.dark = dark
-        if dark:
-            self.c = {
-                "text_bg": "#1c1d1f", "text_fg": "#f4f4f1", "caret": "#ffffff",
-                "sel_bg": "#2f6f9e", "sel_fg": "#ffffff",
-                "list_bg": "#232426", "list_fg": "#f0f0ec",
-                "muted": "#a9a9a4", "ok": "#5ed3a3", "warn": "#ff9b8f",
-                "frame_fg": "#e6e6e2", "panel": "systemWindowBackgroundColor",
-                "btn_bg": "#4a4c50", "btn_fg": "#ffffff",
-                "btn_active": "#5c5f64", "accent_bg": "#2f6f9e",
-                "accent_active": "#3a82b8", "accent_fg": "#ffffff",
-            }
-        else:
-            self.c = {
-                "text_bg": "#ffffff", "text_fg": "#22221f", "caret": "#111111",
-                "sel_bg": "#316ac5", "sel_fg": "#ffffff",
-                "list_bg": "#ffffff", "list_fg": "#22221f",
-                "muted": "#5f5e5a", "ok": "#0f6e56", "warn": "#a32d2d",
-                "frame_fg": "#2c2c2a", "panel": "systemWindowBackgroundColor",
-                "btn_bg": "#e4e4e1", "btn_fg": "#1d1d1b",
-                "btn_active": "#d3d3cf", "accent_bg": "#2f6f9e",
-                "accent_active": "#3a82b8", "accent_fg": "#ffffff",
-            }
-        # option database 兜底：后续新建的 Text/Listbox 也拿到同一套配色
-        self.option_add("*Text.background", self.c["text_bg"])
-        self.option_add("*Text.foreground", self.c["text_fg"])
-        self.option_add("*Text.insertBackground", self.c["caret"])
-        self.option_add("*Text.selectBackground", self.c["sel_bg"])
-        self.option_add("*Text.selectForeground", self.c["sel_fg"])
-        self.option_add("*Listbox.background", self.c["list_bg"])
-        self.option_add("*Listbox.foreground", self.c["list_fg"])
-        self.option_add("*Listbox.selectBackground", self.c["sel_bg"])
-        self.option_add("*Listbox.selectForeground", self.c["sel_fg"])
+            widget.update_idletasks()
+            widget.tk.call("::tk::unsupported::MacWindowStyle", "appearance",
+                           str(widget), "aqua")
+        except (tk.TclError, AttributeError, ValueError):
+            pass
+
+    def _light_toplevel(self, parent=None, **kwargs) -> tk.Toplevel:
+        """所有弹窗统一：浅色背景 + 锁定白天外观."""
+        win = tk.Toplevel(parent if parent is not None else self, **kwargs)
+        win.configure(background=self.c["panel"])
+        self._force_light_appearance(win)
+        return win
 
     def _text_kwargs(self, **extra) -> dict:
         """所有 tk.Text 统一走这里，绝不再单独硬编码背景色."""
@@ -314,15 +341,65 @@ class App(tk.Tk):
         return True
 
     def _build_style(self) -> None:
+        """ttk 样式同样固定为白天主题（浅底深字），不受系统深浅色影响."""
         style = ttk.Style(self)
         try:
             style.theme_use("aqua")
         except tk.TclError:
             pass
+        c = self.c
         style.configure("TButton", padding=(10, 5))
         style.configure("Accent.TButton", padding=(10, 5))
-        style.configure("TLabelframe.Label", foreground=self.c["frame_fg"])
-        style.configure("Module.TLabel", font=("Helvetica", 13, "bold"))
+        # 根样式：aqua 会忽略其中部分选项，但自绘元素与 clam 回退时都会用到
+        try:
+            style.configure(
+                ".", background=c["panel"], foreground=c["text_fg"],
+                bordercolor=c["border"], lightcolor=c["panel"],
+                darkcolor=c["panel"], troughcolor=c["head_bg"],
+                focuscolor=c["sel_bg"], selectbackground=c["sel_bg"],
+                selectforeground=c["sel_fg"], insertcolor=c["caret"],
+                fieldbackground=c["text_bg"],
+            )
+        except tk.TclError:
+            pass
+        fixed = {
+            "TFrame": {"background": c["panel"]},
+            "TLabel": {"background": c["panel"], "foreground": c["text_fg"]},
+            "TLabelframe": {"background": c["panel"], "bordercolor": c["border"]},
+            "TLabelframe.Label": {"background": c["panel"], "foreground": c["frame_fg"]},
+            "TNotebook": {"background": c["panel"], "bordercolor": c["border"]},
+            "TNotebook.Tab": {"background": c["tab_bg"], "foreground": c["text_fg"]},
+            "TEntry": {"fieldbackground": c["text_bg"], "foreground": c["text_fg"],
+                       "insertcolor": c["caret"], "bordercolor": c["border"]},
+            "TCombobox": {"fieldbackground": c["text_bg"], "foreground": c["text_fg"],
+                          "background": c["btn_bg"], "bordercolor": c["border"]},
+            "TCheckbutton": {"background": c["panel"], "foreground": c["text_fg"],
+                             "indicatorcolor": c["text_bg"]},
+            "TRadiobutton": {"background": c["panel"], "foreground": c["text_fg"],
+                             "indicatorcolor": c["text_bg"]},
+            "Treeview": {"background": c["list_bg"], "fieldbackground": c["list_bg"],
+                         "foreground": c["list_fg"], "bordercolor": c["border"]},
+            "Treeview.Heading": {"background": c["head_bg"], "foreground": c["head_fg"],
+                                 "bordercolor": c["border"]},
+            "TSeparator": {"background": c["border"]},
+            "TScrollbar": {"background": c["head_bg"], "troughcolor": c["panel"]},
+        }
+        for name, opts in fixed.items():
+            try:
+                style.configure(name, **opts)
+            except tk.TclError:
+                pass
+        try:
+            style.map("Treeview",
+                      background=[("selected", c["sel_bg"])],
+                      foreground=[("selected", c["sel_fg"])])
+            style.map("TNotebook.Tab",
+                      background=[("selected", c["panel"])],
+                      foreground=[("selected", c["text_fg"])])
+        except tk.TclError:
+            pass
+        style.configure("Module.TLabel", font=("Helvetica", 13, "bold"),
+                        foreground=c["frame_fg"])
 
     def _build_menu(self) -> None:
         menubar = tk.Menu(self)
@@ -489,7 +566,7 @@ class App(tk.Tk):
 
     # ---------- 通用模块样式（与数据源页一致） ----------
     def _h_scrollbar(self, parent, command) -> ttk.Scrollbar:
-        """与主题一致的横向滚动条；列宽固定后 xview 有真实范围，滑块可拖动."""
+        """与白天主题一致的横向滚动条；列宽固定后 xview 有真实范围，滑块可拖动."""
         return ttk.Scrollbar(parent, orient="horizontal", command=command)
 
     def _bind_tree_tooltip(self, tree: ttk.Treeview) -> None:
@@ -520,7 +597,8 @@ class App(tk.Tk):
                 hide()
                 return
             if state["win"] is None:
-                win = tk.Toplevel(tree)
+                win = self._light_toplevel(tree)
+                win.configure(background=self.c["text_bg"])
                 win.overrideredirect(True)
                 try:
                     win.attributes("-topmost", True)
@@ -739,7 +817,7 @@ class App(tk.Tk):
             "<<ComboboxSelected>>", lambda *_: self._rebuild_verified_tree()
         )
         ttk.Label(search_body, text="关键词").pack(side="left", padx=(12, 8))
-        # 原生 tk.Entry 显式配色，避免深色模式下输入框与背景融在一起
+        # 原生 tk.Entry 显式配色，固定白天主题下输入框始终白底深字
         search_entry = tk.Entry(
             search_body, textvariable=self.var_verify_search,
             background=self.c["text_bg"], foreground=self.c["text_fg"],
@@ -1449,7 +1527,7 @@ class App(tk.Tk):
         filtered = len(visible) < total
         panel = self.c["panel"]
 
-        dialog = tk.Toplevel(self)
+        dialog = self._light_toplevel(self)
         dialog.title("清空验证数据")
         dialog.geometry("620x235")
         dialog.minsize(540, 215)
@@ -2203,7 +2281,7 @@ class App(tk.Tk):
             self.log("warn", f"导出取消：{hint}")
             return
 
-        win = tk.Toplevel(self)
+        win = self._light_toplevel(self)
         win.title("导出所有数据源")
         win.transient(self)
         win.minsize(700, 520)
@@ -3174,8 +3252,8 @@ class App(tk.Tk):
     def _flat_button(self, parent, label: str, command, accent: bool = False) -> tk.Label:
         """自绘按钮.
 
-        macOS 深色模式下，Toplevel 里的原生 ttk 按钮会出现「只剩灰块、文字不渲染」
-        的情况；用显式配色的 Label 做按钮，两套主题下都能看清，并且强调主操作。
+        用显式配色的 Label 做按钮，保证白天主题下弹窗里的按钮文字清晰，
+        并且强调主操作。
         """
         bg = self.c["accent_bg"] if accent else self.c["btn_bg"]
         fg = self.c["accent_fg"] if accent else self.c["btn_fg"]
@@ -3193,7 +3271,7 @@ class App(tk.Tk):
         return button
 
     def _paste_subscribe(self) -> None:
-        dialog = tk.Toplevel(self)
+        dialog = self._light_toplevel(self)
         dialog.title("添加订阅源")
         dialog.geometry("720x440")
         dialog.minsize(580, 360)
@@ -3415,7 +3493,7 @@ class App(tk.Tk):
             self.log("warn", f"打开目录失败：{exc}")
 
     def _show_help(self) -> None:
-        dialog = tk.Toplevel(self)
+        dialog = self._light_toplevel(self)
         dialog.title("使用说明")
         dialog.geometry("680x600")
         text = tk.Text(dialog, **self._text_kwargs(
