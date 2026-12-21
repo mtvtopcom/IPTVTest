@@ -91,8 +91,8 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
 4. 所有数据源管理
    · 汇总安装软件以来导入过的全部数据（按 URL 归并，同一地址只保存一条，
-     跨运行累计），分两个子页：「验证成功」显示最新一次验证成功的数据，
-     「验证失败」显示失败/已过滤/未验证的。
+     跨运行累计），分三个子页：「验证成功」显示最新一次验证成功的数据，
+     「验证失败」显示失败/已过滤/未验证的，「屏蔽数据源」显示被屏蔽的源。
    · 列包含「验证成功次数」「验证失败次数」（多次运行/重测累加）与最新状态、
      最近验证时间，所有表头点击都可在正向 / 倒序之间切换。
    · 不管重测成功还是失败，数据都不会被清除，只会累加成功次数、失败次数和
@@ -105,7 +105,10 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
      正 / 倒序排列，并可搜索分组名快速定位；同步更新管理页、验证结果、
      导出弹窗与 result.m3u / txt / json，且之后的重测 / 全量检测不会把
      手动分组改回去。
-   · 数据保存在 config/all_entries.json；只有在这里手动「删除」才会移除记录。
+   · 屏蔽数据源：验证成功 / 验证失败页右键「屏蔽」（上方按钮栏「屏蔽」同效），
+     选中的源移入「屏蔽数据源」子页，不再参与导出、验证结果页也不显示；
+     屏蔽页右键可播放 / 复制 / 重测 / 删除，还可「解除屏蔽」恢复到验证结果页。
+   · 数据保存在 config/all_entries.json；只有手动「删除」才会移除记录。
    · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
      （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
    · 「导出 ▾」弹窗只按分组选择内容：列表分「分组名 / 有效源（XX 条）」两列，
@@ -165,6 +168,7 @@ class App(tk.Tk):
         self.all_records: dict[str, dict] = {}
         self.all_rows: dict[str, dict] = {}
         self.all_rows_bad: dict[str, dict] = {}
+        self.all_rows_blocked: dict[str, dict] = {}
         self.all_sort_col: str | None = None
         self.all_sort_reverse = False
         self._all_search_job = None
@@ -193,6 +197,8 @@ class App(tk.Tk):
         self._load_settings_to_ui()
         self._refresh_ffprobe_label()
         self._refresh_source_status()
+        # 屏蔽标记需先于验证结果载入，才能把屏蔽源从验证结果页过滤掉
+        self._blocked_urls: set[str] = self._load_blocked_urls()
         self._load_verified_state()
         self._load_all_records()
         self.notebook.select(self.tab_sources)
@@ -1289,7 +1295,13 @@ class App(tk.Tk):
         return iid
 
     def _add_verified(self, record: dict) -> None:
-        """运行中实时新增一条可用源；结束后会统一重排一次."""
+        """运行中实时新增一条可用源；结束后会统一重排一次.
+
+        屏蔽源不进入验证结果页：只更新登记簿状态，不加入 verified。
+        """
+        url = record.get("url") or ""
+        if url in (getattr(self, "_blocked_urls", None) or set()):
+            return
         rec = self._normalize_verified(record)
         self.verified.append(rec)
         if self._verify_matches(rec, self._verify_terms()):
@@ -1305,6 +1317,9 @@ class App(tk.Tk):
             self._save_verified_state()
 
     def _set_verified_records(self, records: list[dict], hint: str) -> None:
+        # 屏蔽源不恢复到验证结果页
+        blocked = getattr(self, "_blocked_urls", None) or set()
+        records = [r for r in records if (r.get("url") or "") not in blocked]
         self.verified = [self._normalize_verified(r, from_disk=True) for r in records]
         self._rebuild_verified_tree()
         self.lbl_verify_hint.configure(text=hint, foreground=self.c["ok"])
@@ -2006,6 +2021,98 @@ class App(tk.Tk):
             rec.get("source") or "-",
         )
 
+    # ---------- 屏蔽数据源 ----------
+    @staticmethod
+    def _is_blocked(rec: dict) -> bool:
+        return bool(rec.get("blocked"))
+
+    def _load_blocked_urls(self) -> set[str]:
+        """启动时从登记簿读取屏蔽地址集合（供验证结果页提前过滤）."""
+        path = self._all_state_path()
+        urls: set[str] = set()
+        if not path.is_file():
+            return urls
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for rec in data.get("records") or []:
+                if rec.get("blocked") and rec.get("url"):
+                    urls.add(rec["url"])
+        except Exception:
+            pass
+        return urls
+
+    def _blocked_snapshot(self, url: str) -> dict | None:
+        """取登记簿里屏蔽时保存的验证结果快照，解除屏蔽时恢复到验证结果页."""
+        rec = self.all_records.get(url) or {}
+        snap = rec.get("blocked_snapshot")
+        return dict(snap) if isinstance(snap, dict) else None
+
+    def _find_verified(self, url: str) -> dict | None:
+        return next((r for r in self.verified if r.get("url") == url), None)
+
+    def _block_records(self, records: list[dict]) -> int:
+        """屏蔽选中源：打标记 + 存验证结果快照 + 从验证结果页移除."""
+        urls = [r.get("url") for r in records if r.get("url")]
+        if not urls:
+            return 0
+        url_set = set(urls)
+        restored = 0
+        for url in url_set:
+            rec = self.all_records.get(url)
+            if rec is None:
+                continue
+            # 若该源在验证结果页，保存完整快照供解除屏蔽时恢复
+            verified = self._find_verified(url)
+            if verified is not None:
+                rec["blocked_snapshot"] = dict(verified)
+                restored += 1
+            elif isinstance(rec.get("blocked_snapshot"), dict):
+                pass  # 已屏蔽过，保留原快照
+            else:
+                # 失败页的源没有验证结果快照，用登记簿字段构造一份
+                rec["blocked_snapshot"] = {
+                    "name": rec.get("name") or "", "group": rec.get("group") or "",
+                    "url": url, "source": rec.get("source") or "",
+                    "headers": dict(rec.get("headers") or {}),
+                    "first_ok_at": rec.get("first_seen") or "",
+                    "last_ok_at": rec.get("last_at") or "",
+                }
+            rec["blocked"] = True
+            self._blocked_urls.add(url)
+        if restored:
+            self.verified = [r for r in self.verified if r.get("url") not in url_set]
+            self._save_verified_state()
+            self._rebuild_verified_tree()
+        self._save_all_records()
+        self._rebuild_all_trees()
+        self._refresh_export_after_group_change()
+        return len(url_set)
+
+    def _unblock_records(self, records: list[dict]) -> int:
+        """解除屏蔽：清标记，并把快照恢复到验证结果页（去重）."""
+        urls = [r.get("url") for r in records if r.get("url")]
+        if not urls:
+            return 0
+        restored: list[dict] = []
+        for url in dict.fromkeys(urls):
+            rec = self.all_records.get(url)
+            if rec is None:
+                continue
+            rec.pop("blocked", None)
+            self._blocked_urls.discard(url)
+            snap = rec.pop("blocked_snapshot", None)
+            if isinstance(snap, dict) and snap.get("url") == url:
+                if not self._find_verified(url):
+                    restored.append(self._normalize_verified(snap, from_disk=True))
+        if restored:
+            self.verified.extend(restored)
+            self._save_verified_state()
+            self._rebuild_verified_tree()
+        self._save_all_records()
+        self._rebuild_all_trees()
+        self._refresh_export_after_group_change()
+        return len(urls)
+
     def _build_all_tab(self) -> None:
         outer = ttk.Frame(self.tab_all, padding=10)
         outer.pack(fill="both", expand=True)
@@ -2061,18 +2168,21 @@ class App(tk.Tk):
                    command=self._copy_all_clipboard).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="重测",
                    command=self._retest_all).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="删除",
-                   command=self._delete_all_rows).pack(side="left", padx=(8, 0))
+        self.btn_all_block = ttk.Button(
+            bar, text="屏蔽", command=self._block_selected_all)
+        self.btn_all_block.pack(side="left", padx=(8, 0))
         self.lbl_all_selected = ttk.Label(bar, text="未选中", foreground=self.c["ok"])
         self.lbl_all_selected.pack(side="right")
 
-        # 两个子页：验证成功 / 验证失败
+        # 三个子页：验证成功 / 验证失败 / 屏蔽数据源
         self.all_sub = ttk.Notebook(outer)
         self.all_sub.pack(fill="both", expand=True)
         self.all_ok_tab = ttk.Frame(self.all_sub)
         self.all_bad_tab = ttk.Frame(self.all_sub)
+        self.all_blocked_tab = ttk.Frame(self.all_sub)
         self.all_sub.add(self.all_ok_tab, text="  验证成功  ")
         self.all_sub.add(self.all_bad_tab, text="  验证失败  ")
+        self.all_sub.add(self.all_blocked_tab, text="  屏蔽数据源  ")
         self._all_headings = {
             "sel": ("选", 44), "name": ("频道", 160), "group": ("分组", 120),
             "url": ("地址", 520), "ok_count": ("验证成功次数", 120),
@@ -2081,11 +2191,11 @@ class App(tk.Tk):
         }
         self.tree_all_ok = self._build_all_tree(self.all_ok_tab)
         self.tree_all_bad = self._build_all_tree(self.all_bad_tab)
-        # 切换子页时刷新按钮可用状态（播放单选限制、全选文案）
+        self.tree_all_blocked = self._build_all_tree(self.all_blocked_tab)
+        # 切换子页时刷新按钮文案 / 可用状态（播放单选限制、全选文案）
         self.all_sub.bind(
             "<<NotebookTabChanged>>",
-            lambda _e: self._on_all_selection_changed(self._active_all_tree())
-            if hasattr(self, "tree_all_bad") else None,
+            lambda _e: self._on_all_sub_changed(),
         )
         self._rebuild_all_trees()
 
@@ -2134,12 +2244,31 @@ class App(tk.Tk):
         self._bind_tree_tooltip(tree)
         return tree
 
-    def _active_all_tree(self) -> ttk.Treeview:
+    def _active_all_index(self) -> int:
         if not hasattr(self, "all_sub"):
-            return self.tree_all_ok
-        return (self.tree_all_ok
-                if self.all_sub.index(self.all_sub.select()) == 0
-                else self.tree_all_bad)
+            return 0
+        try:
+            return self.all_sub.index(self.all_sub.select())
+        except (tk.TclError, ValueError):
+            return 0
+
+    def _active_all_tree(self) -> ttk.Treeview:
+        idx = self._active_all_index()
+        if idx == 1:
+            return self.tree_all_bad
+        if idx == 2:
+            return self.tree_all_blocked
+        return self.tree_all_ok
+
+    def _on_all_sub_changed(self) -> None:
+        """切换子页时同步按钮栏「屏蔽 / 删除」文案与选中状态."""
+        if not hasattr(self, "btn_all_block"):
+            return
+        blocked = self._active_all_index() == 2
+        self.btn_all_block.configure(
+            text="删除" if blocked else "屏蔽",
+            command=self._delete_all_rows if blocked else self._block_selected_all)
+        self._on_all_selection_changed(self._active_all_tree())
 
     def _on_all_search_changed(self, *_args) -> None:
         if self._all_search_job:
@@ -2209,7 +2338,7 @@ class App(tk.Tk):
         self._sync_all_check(tree)
 
     def _rebuild_all_trees(self) -> None:
-        """按搜索词与排序重建两个子页；成功页显示最新状态为成功的记录."""
+        """按搜索词与排序重建三个子页；屏蔽源只出现在「屏蔽数据源」页."""
         if self._all_search_job:
             try:
                 self.after_cancel(self._all_search_job)
@@ -2219,11 +2348,17 @@ class App(tk.Tk):
         terms = self._all_terms()
         ok_recs: list[dict] = []
         bad_recs: list[dict] = []
+        blocked_recs: list[dict] = []
         for rec in self.all_records.values():
             if not self._all_matches(rec, terms):
                 continue
-            (ok_recs if rec.get("last_status") == "成功" else bad_recs).append(rec)
-        for recs in (ok_recs, bad_recs):
+            if self._is_blocked(rec):
+                blocked_recs.append(rec)
+            elif rec.get("last_status") == "成功":
+                ok_recs.append(rec)
+            else:
+                bad_recs.append(rec)
+        for recs in (ok_recs, bad_recs, blocked_recs):
             if self.all_sort_col:
                 try:
                     recs.sort(key=lambda r: self._all_sort_value(r, self.all_sort_col),
@@ -2232,7 +2367,11 @@ class App(tk.Tk):
                     pass
         self._fill_all_tree(self.tree_all_ok, self.all_rows, ok_recs)
         self._fill_all_tree(self.tree_all_bad, self.all_rows_bad, bad_recs)
-        for tree in (self.tree_all_ok, self.tree_all_bad):
+        if hasattr(self, "tree_all_blocked"):
+            self._fill_all_tree(self.tree_all_blocked, self.all_rows_blocked,
+                                blocked_recs)
+        for tree in (self.tree_all_ok, self.tree_all_bad,
+                     getattr(self, "tree_all_blocked", self.tree_all_ok)):
             for col, (title, _width) in self._all_headings.items():
                 arrow = ""
                 if col == self.all_sort_col:
@@ -2240,8 +2379,9 @@ class App(tk.Tk):
                 tree.heading(col, text=title + arrow)
         self.all_sub.tab(0, text=f"  验证成功（{len(ok_recs)}）  ")
         self.all_sub.tab(1, text=f"  验证失败（{len(bad_recs)}）  ")
+        self.all_sub.tab(2, text=f"  屏蔽数据源（{len(blocked_recs)}）  ")
         total = len(self.all_records)
-        visible = len(ok_recs) + len(bad_recs)
+        visible = len(ok_recs) + len(bad_recs) + len(blocked_recs)
         label = f"{visible} 条" if visible == total else f"{visible} / {total} 条"
         self.lbl_all_count.configure(text=label, foreground=self.c["ok"])
         self.lbl_all_search_state.configure(
@@ -2261,7 +2401,7 @@ class App(tk.Tk):
     def _export_candidates(self) -> list[dict]:
         """导出基础范围：仅验证成功 + 当前搜索结果 + 列表勾选行优先."""
         recs = [r for r in self.all_records.values()
-                if r.get("last_status") == "成功"]
+                if r.get("last_status") == "成功" and not self._is_blocked(r)]
         terms = self._all_terms()
         if terms:
             recs = [r for r in recs if self._all_matches(r, terms)]
@@ -2697,7 +2837,12 @@ class App(tk.Tk):
 
     def _selected_all_records(self) -> list[dict]:
         tree = self._active_all_tree()
-        rows = self.all_rows if tree is self.tree_all_ok else self.all_rows_bad
+        if tree is self.tree_all_ok:
+            rows = self.all_rows
+        elif tree is getattr(self, "tree_all_blocked", None):
+            rows = self.all_rows_blocked
+        else:
+            rows = self.all_rows_bad
         return [rows[i] for i in tree.selection() if i in rows]
 
     def _copy_all_url(self, event) -> None:
@@ -2736,6 +2881,37 @@ class App(tk.Tk):
         except Exception as exc:
             self.log("warn", f"播放失败：{exc}")
 
+    def _block_selected_all(self) -> None:
+        """把选中的成功 / 失败源屏蔽，移入「屏蔽数据源」子页."""
+        records = self._selected_all_records()
+        if not records:
+            return
+        if not messagebox.askyesno(
+                "确认屏蔽",
+                f"确定屏蔽选中的 {len(records)} 条源吗？\n"
+                "屏蔽后不再参与导出、验证结果页也不显示，可在「屏蔽数据源」页解除屏蔽或删除。"):
+            return
+        count = self._block_records(records)
+        self.lbl_all_hint.configure(
+            text=f"已屏蔽 {count} 条源，可在「屏蔽数据源」页解除屏蔽或删除",
+            foreground=self.c["ok"])
+        self.log("info", f"已屏蔽 {count} 条源")
+
+    def _unblock_selected_all(self) -> None:
+        """解除屏蔽，恢复到验证成功 / 失败页；有快照的回到验证结果页."""
+        records = self._selected_all_records()
+        if not records:
+            return
+        if not messagebox.askyesno(
+                "确认解除屏蔽",
+                f"确定解除屏蔽选中的 {len(records)} 条源吗？\n"
+                "解除后重新参与导出，并回到验证结果页。"):
+            return
+        count = self._unblock_records(records)
+        self.lbl_all_hint.configure(text=f"已解除屏蔽 {count} 条源",
+                                    foreground=self.c["ok"])
+        self.log("info", f"已解除屏蔽 {count} 条源")
+
     def _delete_all_rows(self) -> None:
         records = self._selected_all_records()
         if not records:
@@ -2745,10 +2921,16 @@ class App(tk.Tk):
                 f"确定从所有数据中删除选中的 {len(records)} 条吗？\n"
                 "（删除后，下次运行如果重新导入会再次出现）"):
             return
-        for rec in records:
-            self.all_records.pop(rec.get("url") or "", None)
+        urls = {r.get("url") for r in records}
+        for url in urls:
+            self.all_records.pop(url or "", None)
+            self._blocked_urls.discard(url or "")
+        self.verified = [r for r in self.verified if r.get("url") not in urls]
+        self._save_verified_state()
+        self._rebuild_verified_tree()
         self._rebuild_all_trees()
         self._save_all_records()
+        self._refresh_export_after_group_change()
         self.log("info", f"已删除 {len(records)} 条数据记录")
 
     def _retest_all(self) -> None:
@@ -2799,7 +2981,13 @@ class App(tk.Tk):
         if tree is self.tree_all_ok:
             menu.add_command(label="更改分组…", command=self._open_change_group)
         menu.add_separator()
-        menu.add_command(label="删除", command=self._delete_all_rows)
+        if tree is getattr(self, "tree_all_blocked", None):
+            # 屏蔽页：这里是真正删除，并额外提供解除屏蔽
+            menu.add_command(label="解除屏蔽", command=self._unblock_selected_all)
+            menu.add_command(label="删除", command=self._delete_all_rows)
+        else:
+            # 成功 / 失败页：删除改为屏蔽，源移入「屏蔽数据源」子页
+            menu.add_command(label="屏蔽", command=self._block_selected_all)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
