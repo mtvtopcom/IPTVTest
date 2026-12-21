@@ -101,8 +101,10 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 设计与验证结果页一致：搜索（全部/频道/分组/地址/来源/最新状态）、全选、
      播放、复制、重测、删除、行首勾选列、横向滚动与悬浮提示。
    · 右键菜单（验证成功页）：「更改分组…」可把勾选的多条源一起移动到已有
-     分组，或输入新名字新建分组；同步更新管理页、验证结果、导出弹窗与
-     result.m3u / txt / json，且之后的重测 / 全量检测不会把手动分组改回去。
+     分组，或输入新名字新建分组；弹窗按「分组名 / 数量」两列展示，表头可
+     正 / 倒序排列，并可搜索分组名快速定位；同步更新管理页、验证结果、
+     导出弹窗与 result.m3u / txt / json，且之后的重测 / 全量检测不会把
+     手动分组改回去。
    · 数据保存在 config/all_entries.json；只有在这里手动「删除」才会移除记录。
    · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
      （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
@@ -2828,18 +2830,22 @@ class App(tk.Tk):
         urls = [r.get("url") for r in records if r.get("url")]
         if not urls:
             return
-        groups = set(self.group_overrides.groups())
-        for rec in list(self.all_records.values()) + list(self.verified):
+
+        # 每个分组当前登记的源条数（登记簿为准），供「数量」列显示与排序
+        counts: dict[str, int] = {}
+        for rec in self.all_records.values():
             label = group_label(rec.get("group"))
             if label != "未分组":
-                groups.add(label)
-        ordered = sorted(groups, key=str.casefold)
+                counts[label] = counts.get(label, 0) + 1
+        for label in self.group_overrides.groups():
+            counts.setdefault(label, 0)
+        groups = list(counts)
         current = group_label(records[0].get("group"))
 
         dialog = self._light_toplevel(self)
         dialog.title("更改分组")
-        dialog.geometry("520x470")
-        dialog.minsize(460, 400)
+        dialog.geometry("560x540")
+        dialog.minsize(480, 420)
         dialog.transient(self)
         dialog.grab_set()
         head = ttk.Frame(dialog, padding=(16, 14, 16, 6))
@@ -2847,28 +2853,96 @@ class App(tk.Tk):
         ttk.Label(head, text="更改分组", style="Module.TLabel").pack(side="left")
         ttk.Label(head, text=f"已选 {len(records)} 条验证成功的源",
                   foreground=self.c["ok"]).pack(side="right")
-        ttk.Label(dialog, text="选择已有分组，或在下方输入新分组名：",
+
+        search_bar = ttk.Frame(dialog, padding=(16, 2, 16, 4))
+        search_bar.pack(fill="x")
+        ttk.Label(search_bar, text="搜索分组").pack(side="left")
+        var_search = tk.StringVar()
+        search_entry = tk.Entry(
+            search_bar, textvariable=var_search,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        search_entry.pack(side="left", fill="x", expand=True, padx=(8, 0), ipady=4)
+        self._bind_entry_menu(search_entry)
+        ttk.Label(dialog, text="点击「分组名 / 数量」表头可正 / 倒序排列；选中分组后确定，或在下方输入新分组名",
                   foreground=self.c["muted"]).pack(fill="x", padx=16)
 
         body = ttk.Frame(dialog, padding=(16, 8))
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
-        listbox = tk.Listbox(
-            body, height=11, exportselection=False,
-            background=self.c["text_bg"], foreground=self.c["text_fg"],
-            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
-            highlightthickness=1, highlightbackground=self.c["muted"],
-            relief="flat", borderwidth=0, font=("Helvetica", 12),
-        )
-        listbox.grid(row=0, column=0, sticky="nsew")
-        vsb = ttk.Scrollbar(body, orient="vertical", command=listbox.yview)
-        listbox.configure(yscrollcommand=vsb.set)
+        tree = ttk.Treeview(
+            body, columns=("group", "count"), show="headings", height=13,
+            selectmode="browse")
+        tree.column("group", width=330, minwidth=140, anchor="w", stretch=True)
+        tree.column("count", width=110, minwidth=90, anchor="center", stretch=False)
+        vsb = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
-        for idx, group in enumerate(ordered):
-            listbox.insert("end", group)
-            if group == current:
-                listbox.selection_set(idx)
+
+        st = {"sort_col": "count", "sort_rev": True, "picked": current,
+              "visible": [], "job": None}
+
+        def _update_headings() -> None:
+            for col, title in (("group", "分组名"), ("count", "数量")):
+                arrow = ""
+                if col == st["sort_col"]:
+                    arrow = " ▼" if st["sort_rev"] else " ▲"
+                tree.heading(col, text=title + arrow)
+
+        def _sorted(visible: list[str]) -> list[str]:
+            ordered = sorted(visible, key=lambda g: g.casefold())
+            if st["sort_col"] == "count":
+                return sorted(ordered, key=lambda g: counts.get(g, 0),
+                              reverse=st["sort_rev"])
+            return ordered[::-1] if st["sort_rev"] else ordered
+
+        def _refresh() -> None:
+            st["job"] = None
+            term = (var_search.get() or "").strip().casefold()
+            visible = [g for g in groups if not term or term in g.casefold()]
+            st["visible"] = _sorted(visible)
+            tree.delete(*tree.get_children())
+            for group in st["visible"]:
+                tree.insert("", "end", iid=group,
+                            values=(group, f"{counts.get(group, 0)} 条"))
+            if st["picked"] in st["visible"]:
+                tree.selection_set(st["picked"])
+
+        def _sort_by(col: str) -> None:
+            if st["sort_col"] == col:
+                st["sort_rev"] = not st["sort_rev"]
+            else:
+                st["sort_col"] = col
+                # 数量首次点击倒序（多 → 少），分组名首次点击正序
+                st["sort_rev"] = (col == "count")
+            _update_headings()
+            _refresh()
+
+        def _on_search(*_args) -> None:
+            if st["job"]:
+                try:
+                    self.after_cancel(st["job"])
+                except (tk.TclError, ValueError):
+                    pass
+            st["job"] = self.after(160, _refresh)
+
+        def _on_select(_event) -> None:
+            sel = tree.selection()
+            if sel:
+                st["picked"] = sel[0]
+
+        tree.heading("group", text="分组名", command=lambda: _sort_by("group"))
+        tree.heading("count", text="数量", command=lambda: _sort_by("count"))
+        tree.bind("<<TreeviewSelect>>", _on_select)
+        var_search.trace_add("write", _on_search)
+        _update_headings()
+        _refresh()
 
         form = ttk.Frame(dialog, padding=(16, 4))
         form.pack(fill="x")
@@ -2900,8 +2974,7 @@ class App(tk.Tk):
                 if typed:
                     target = typed
                 else:
-                    chosen = listbox.curselection()
-                    target = ordered[chosen[0]] if chosen else ""
+                    target = st["picked"] if st["picked"] in st["visible"] else ""
                 group = clean_group(target)
                 if not group:
                     state.configure(text="请选择分组或输入新分组名", foreground=self.c["warn"])
@@ -2933,7 +3006,8 @@ class App(tk.Tk):
         dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
         dialog.bind("<Escape>", lambda _e: finish(False))
         entry.bind("<Return>", lambda _e: finish(True))
-        listbox.bind("<Double-Button-1>", lambda _e: finish(True))
+        search_entry.bind("<Return>", lambda _e: finish(True))
+        tree.bind("<Double-Button-1>", lambda _e: finish(True))
         entry.focus_set()
 
     # ---------- 选择源检测 ----------
