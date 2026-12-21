@@ -6,8 +6,11 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from datetime import datetime
+from pathlib import Path
 
 _CJK_RANGES = (
     (0x3400, 0x9FFF),  # CJK 扩展 A / 汉字
@@ -56,3 +59,70 @@ def clean_group(name: str | None) -> str:
 def group_label(name: str | None, fallback: str = "未分组") -> str:
     """显示用：空分组统一兜底."""
     return clean_group(name) or fallback
+
+
+class GroupOverrides:
+    """手动改过的分组：URL → 分组名，落盘后跨检测 / 重启一直保留.
+
+    数据源解析出来的分组会被 clean_group 清洗，但每次全量检测 / 重测都会用
+    源文件里的分组覆盖登记簿；用户手动改过的分组记在这张表里，解析、登记、
+    验证结果、导出与输出文件都优先取这里的值。
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.data: dict[str, str] = {}
+        self.load()
+
+    def load(self) -> None:
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = payload.get("overrides") or {}
+            self.data = {}
+            for url, group in raw.items():
+                cleaned = clean_group(str(group))
+                if url and cleaned:
+                    self.data[str(url)] = cleaned
+        except (OSError, ValueError, TypeError):
+            self.data = {}
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "overrides": self.data,
+                },
+                ensure_ascii=False, indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    def get(self, url: str) -> str | None:
+        return self.data.get(url)
+
+    def apply(self, url: str, group: str | None) -> str:
+        """手动分组优先，否则用清洗后的原始分组."""
+        return self.get(url) or clean_group(group)
+
+    def set(self, urls, group: str) -> int:
+        cleaned = clean_group(group)
+        if not cleaned:
+            return 0
+        targets = {str(url) for url in urls if url}
+        for url in targets:
+            self.data[url] = cleaned
+        if targets:
+            self.save()
+        return len(targets)
+
+    def groups(self) -> list[str]:
+        return sorted(set(self.data.values()), key=str.casefold)
+
+    def remove(self, url: str) -> bool:
+        if url not in self.data:
+            return False
+        self.data.pop(url, None)
+        self.save()
+        return True

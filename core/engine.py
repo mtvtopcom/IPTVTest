@@ -11,6 +11,7 @@ from typing import Callable, List
 from .checker import check_entry
 from .config import Config
 from .fetcher import collect
+from .groups import GroupOverrides
 from .models import CheckResult, Entry, RunSummary
 from .parser import filter_entries, parse_auto
 from .writer import build_channels, write_results
@@ -32,6 +33,8 @@ class Engine:
         only_sources: set | None = None,
     ):
         self.config = config
+        # 手动更改过的分组：解析出的原始分组会被它覆盖，重测 / 全量检测不会改回去
+        self.group_overrides = GroupOverrides(config.group_overrides_path)
         self.on_log = on_log or (lambda *_: None)
         self.on_progress = on_progress or (lambda *_: None)
         self.on_entry = on_entry or (lambda *_: None)
@@ -71,7 +74,8 @@ class Engine:
                 entry = Entry(
                     name=channel.get("name") or "",
                     url=url,
-                    group=channel.get("group") or "",
+                    group=self.group_overrides.apply(
+                        url, channel.get("group") or ""),
                     logo=channel.get("logo") or "",
                     source=source.get("source") or "",
                     headers=source.get("headers") or {},
@@ -90,6 +94,8 @@ class Engine:
             return RunSummary(error="已有更新任务在运行")
         self._running = True
         self._stop_event.clear()
+        # 运行可能在弹窗改分组之后才开始，读最新的手动分组
+        self.group_overrides.load()
         started = datetime.now()
         start_ts = time.perf_counter()
         summary = RunSummary(started_at=started.strftime("%Y-%m-%d %H:%M:%S"))
@@ -106,6 +112,9 @@ class Engine:
             for text, source in blobs:
                 try:
                     parsed = parse_auto(text, source)
+                    for entry in parsed:
+                        entry.group = self.group_overrides.apply(
+                            entry.url, entry.group)
                     entries.extend(parsed)
                     self.source_counts[source] = self.source_counts.get(source, 0) + len(parsed)
                     if not parsed:

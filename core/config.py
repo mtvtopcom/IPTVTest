@@ -92,6 +92,8 @@ class Config:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.settings_path = self.config_dir / "settings.json"
         self.sources_path = self.config_dir / "sources.json"
+        # 手动「更改分组」的持久映射（URL → 分组名）
+        self.group_overrides_path = self.config_dir / "group_overrides.json"
 
         self.settings = _merge_defaults(
             _read_json(self.settings_path, DEFAULT_SETTINGS), DEFAULT_SETTINGS

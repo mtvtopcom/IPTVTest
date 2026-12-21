@@ -6,6 +6,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import List
 
 from .config import Config
@@ -93,6 +94,81 @@ def render_txt(channels: List[dict], updated_at: str) -> str:
         for result in channel["sources"]:
             lines.append(f"{name},{result.entry.url}")
     return "\n".join(lines) + "\n"
+
+
+def rewrite_result_groups(config: Config, overrides: dict, log=None) -> int:
+    """把 result.json/m3u/txt 里指定 URL 的分组改掉，不改运行时间与摘要.
+
+    返回真正改到的源条数；没有 result.json 或没有命中 URL 时返回 0。
+    同名频道若被改到不同分组，会拆成两个频道条目各自归类。
+    """
+    if not overrides:
+        return 0
+    log = log or (lambda *_: None)
+    out: Path = config.output_dir
+    result_path = out / "result.json"
+    if not result_path.is_file():
+        return 0
+    try:
+        data = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    rebuilt: dict = {}
+    changed = 0
+    for channel in data.get("channels") or []:
+        for source in channel.get("sources") or []:
+            url = source.get("url") or ""
+            group = overrides.get(url)
+            if group is None:
+                group = channel.get("group") or ""
+            else:
+                changed += 1
+            key = (group, channel.get("name") or "")
+            slot = rebuilt.setdefault(key, {
+                "name": channel.get("name") or "",
+                "group": group,
+                "logo": channel.get("logo") or "",
+                "sources": [],
+            })
+            slot["sources"].append(source)
+    if not changed:
+        return 0
+
+    views = [
+        {
+            "name": c["name"], "group": c["group"], "logo": c["logo"],
+            "sources": [
+                SimpleNamespace(
+                    entry=SimpleNamespace(
+                        url=s.get("url") or "", headers=s.get("headers") or {},
+                    ),
+                    ok=True,
+                    deep_ok=bool(s.get("deep_verified")),
+                    speed_kbs=float(s.get("speed_kbs") or 0),
+                    delay_ms=float(s.get("delay_ms") or 0),
+                )
+                for s in c["sources"]
+            ],
+        }
+        for c in rebuilt.values()
+    ]
+    updated_at = data.get("updated_at") or ""
+    payload = dict(data)
+    payload["channels"] = list(rebuilt.values())
+    targets = {
+        "result.json": json.dumps(payload, ensure_ascii=False, indent=2),
+        "result.m3u": render_m3u(views),
+        "result.txt": render_txt(views, updated_at),
+    }
+    for filename, content in targets.items():
+        target = out / filename
+        if target.exists():
+            try:
+                shutil.copy2(target, out / f"{filename}.bak")
+            except OSError as exc:
+                log("warn", f"备份 {filename} 失败：{exc}")
+        target.write_text(content, encoding="utf-8")
+    return changed
 
 
 def previous_success_times(path: Path) -> dict:

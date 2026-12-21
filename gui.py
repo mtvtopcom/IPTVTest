@@ -25,10 +25,12 @@ from core.config import DEFAULT_SETTINGS, Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.checker import check_entry  # noqa: E402
 from core.fetcher import decode_bytes  # noqa: E402
-from core.groups import clean_group, group_label  # noqa: E402
+from core.groups import GroupOverrides, clean_group, group_label  # noqa: E402
 from core.models import Entry  # noqa: E402
 from core.parser import parse_auto  # noqa: E402
-from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
+from core.writer import (  # noqa: E402
+    build_channels, render_m3u, render_txt, rewrite_result_groups,
+)
 
 HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
@@ -98,6 +100,9 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 旧版本运行过的历史成功源会从 result.json 自动回填（各计 1 次成功）。
    · 设计与验证结果页一致：搜索（全部/频道/分组/地址/来源/最新状态）、全选、
      播放、复制、重测、删除、行首勾选列、横向滚动与悬浮提示。
+   · 右键菜单（验证成功页）：「更改分组…」可把勾选的多条源一起移动到已有
+     分组，或输入新名字新建分组；同步更新管理页、验证结果、导出弹窗与
+     result.m3u / txt / json，且之后的重测 / 全量检测不会把手动分组改回去。
    · 数据保存在 config/all_entries.json；只有在这里手动「删除」才会移除记录。
    · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
      （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
@@ -141,6 +146,8 @@ class App(tk.Tk):
         self.geometry("1120x840")
         self.minsize(1000, 720)
         self.config_obj = Config()
+        # 手动「更改分组」的持久映射：解析/登记/验证结果/输出都以它为准
+        self.group_overrides = GroupOverrides(self.config_obj.group_overrides_path)
         self.queue: queue.Queue = queue.Queue()
         self.engine: Engine | None = None
         self.results: list = []
@@ -1242,7 +1249,7 @@ class App(tk.Tk):
     def _normalize_verified(self, record: dict, from_disk: bool = False) -> dict:
         """补齐首次验证成功时间 / 最新验证成功时间；分组名统一去掉图标 / 符号."""
         rec = dict(record)
-        rec["group"] = clean_group(rec.get("group"))
+        rec["group"] = self.group_overrides.apply(rec.get("url") or "", rec.get("group"))
         url = rec.get("url") or ""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if from_disk:
@@ -1331,7 +1338,9 @@ class App(tk.Tk):
                 data = json.loads(state.read_text(encoding="utf-8"))
                 records = data.get("records") or []
                 dirty = sum(1 for r in records
-                            if clean_group(r.get("group")) != (r.get("group") or ""))
+                            if self.group_overrides.apply(
+                                r.get("url") or "", r.get("group"))
+                            != (r.get("group") or ""))
                 self._set_verified_records(
                     records,
                     f"已载入本机验证数据（{data.get('updated_at') or '时间未知'}）",
@@ -1366,7 +1375,7 @@ class App(tk.Tk):
                         continue
                     records.append({
                         "name": channel.get("name") or "",
-                        "group": clean_group(channel.get("group")),
+                        "group": self.group_overrides.apply(url, channel.get("group")),
                         "logo": channel.get("logo") or "",
                         "url": source.get("url") or "",
                         "headers": source.get("headers") or {},
@@ -1726,7 +1735,8 @@ class App(tk.Tk):
             for rec in records:
                 entry = Entry(
                     name=rec.get("name") or "", url=rec.get("url") or "",
-                    group=clean_group(rec.get("group")),
+                    group=self.group_overrides.apply(
+                        rec.get("url") or "", rec.get("group")),
                     source=rec.get("source") or "retest",
                     logo=rec.get("logo") or "",
                     headers=rec.get("headers") or {},
@@ -1782,7 +1792,7 @@ class App(tk.Tk):
             entry = SimpleNamespace(
                 name=item.get("name") or "未命名频道",
                 url=item.get("url") or "",
-                group=clean_group(item.get("group")),
+                group=self.group_overrides.apply(item.get("url") or "", item.get("group")),
                 logo=item.get("logo") or "",
                 headers=item.get("headers") or {},
                 key="",
@@ -1862,7 +1872,7 @@ class App(tk.Tk):
                 url = rec.get("url") or ""
                 if not url:
                     continue
-                cleaned = clean_group(rec.get("group"))
+                cleaned = self.group_overrides.apply(url, rec.get("group"))
                 if cleaned != (rec.get("group") or ""):
                     rec["group"] = cleaned
                     dirty += 1
@@ -1920,7 +1930,7 @@ class App(tk.Tk):
                 last_at = source.get("last_ok_at") or updated_at
                 self.all_records[url] = {
                     "name": channel.get("name") or "",
-                    "group": clean_group(channel.get("group")),
+                    "group": self.group_overrides.apply(url, channel.get("group")),
                     "url": url,
                     "source": source.get("source") or "",
                     "headers": source.get("headers") or {},
@@ -1946,7 +1956,8 @@ class App(tk.Tk):
         rec = self.all_records.get(url)
         if rec is None:
             rec = {
-                "name": entry.name or "", "group": clean_group(entry.group),
+                "name": entry.name or "",
+                "group": self.group_overrides.apply(url, entry.group),
                 "url": url, "source": entry.source or "",
                 "headers": dict(entry.headers or {}),
                 "ok_count": 0, "fail_count": 0,
@@ -1958,7 +1969,7 @@ class App(tk.Tk):
             if entry.name:
                 rec["name"] = entry.name
             if entry.group:
-                rec["group"] = clean_group(entry.group)
+                rec["group"] = self.group_overrides.apply(url, entry.group)
             if entry.source:
                 rec["source"] = entry.source
             if entry.headers and not rec.get("headers"):
@@ -2559,7 +2570,8 @@ class App(tk.Tk):
                 "entries": [
                     {
                         "name": r.get("name") or "",
-                        "group": clean_group(r.get("group")),
+                        "group": self.group_overrides.apply(
+                            r.get("url") or "", r.get("group")),
                         "url": r.get("url") or "",
                         "source": r.get("source") or "",
                         "headers": r.get("headers") or {},
@@ -2575,7 +2587,7 @@ class App(tk.Tk):
         views = []
         for r in records:
             name = (r.get("name") or "未命名频道").strip() or "未命名频道"
-            group = clean_group(r.get("group"))
+            group = self.group_overrides.apply(r.get("url") or "", r.get("group"))
             entry = SimpleNamespace(
                 name=name, url=r.get("url") or "", group=group, logo="",
                 headers=r.get("headers") or {}, key=f"{group}\x1f{name}",
@@ -2750,7 +2762,8 @@ class App(tk.Tk):
             for rec in records:
                 entry = Entry(
                     name=rec.get("name") or "", url=rec.get("url") or "",
-                    group=clean_group(rec.get("group")),
+                    group=self.group_overrides.apply(
+                        rec.get("url") or "", rec.get("group")),
                     source=rec.get("source") or "retest",
                     headers=rec.get("headers") or {},
                 )
@@ -2781,12 +2794,147 @@ class App(tk.Tk):
         menu.add_command(label="播放", command=self._play_all)
         menu.add_command(label="复制", command=self._copy_all_clipboard)
         menu.add_command(label="重测", command=self._retest_all)
+        if tree is self.tree_all_ok:
+            menu.add_command(label="更改分组…", command=self._open_change_group)
         menu.add_separator()
         menu.add_command(label="删除", command=self._delete_all_rows)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
+
+    def _refresh_export_after_group_change(self) -> None:
+        """导出弹窗已打开时，按新分组重建索引并保留原有勾选."""
+        exp = getattr(self, "exp", None)
+        if not exp or not exp["win"].winfo_exists():
+            return
+        prior = {g: var.get() for g, var in exp["groups"].items()}
+        exp["base"] = self._export_candidates()
+        self._export_build_index()
+        for group, var in exp["groups"].items():
+            if group in prior:
+                var.set(prior[group])
+        self._refresh_export_groups()
+        self._export_update_count()
+
+    def _open_change_group(self) -> None:
+        """把「验证成功」页选中的源移动到已有分组或新分组，并持久保留."""
+        records = [r for r in self._selected_all_records()
+                   if r.get("last_status") == "成功"]
+        if not records:
+            messagebox.showinfo(
+                "更改分组", "请先在「验证成功」子页选中要修改的源。", parent=self)
+            return
+        urls = [r.get("url") for r in records if r.get("url")]
+        if not urls:
+            return
+        groups = set(self.group_overrides.groups())
+        for rec in list(self.all_records.values()) + list(self.verified):
+            label = group_label(rec.get("group"))
+            if label != "未分组":
+                groups.add(label)
+        ordered = sorted(groups, key=str.casefold)
+        current = group_label(records[0].get("group"))
+
+        dialog = self._light_toplevel(self)
+        dialog.title("更改分组")
+        dialog.geometry("520x470")
+        dialog.minsize(460, 400)
+        dialog.transient(self)
+        dialog.grab_set()
+        head = ttk.Frame(dialog, padding=(16, 14, 16, 6))
+        head.pack(fill="x")
+        ttk.Label(head, text="更改分组", style="Module.TLabel").pack(side="left")
+        ttk.Label(head, text=f"已选 {len(records)} 条验证成功的源",
+                  foreground=self.c["ok"]).pack(side="right")
+        ttk.Label(dialog, text="选择已有分组，或在下方输入新分组名：",
+                  foreground=self.c["muted"]).pack(fill="x", padx=16)
+
+        body = ttk.Frame(dialog, padding=(16, 8))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        listbox = tk.Listbox(
+            body, height=11, exportselection=False,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        listbox.grid(row=0, column=0, sticky="nsew")
+        vsb = ttk.Scrollbar(body, orient="vertical", command=listbox.yview)
+        listbox.configure(yscrollcommand=vsb.set)
+        vsb.grid(row=0, column=1, sticky="ns")
+        for idx, group in enumerate(ordered):
+            listbox.insert("end", group)
+            if group == current:
+                listbox.selection_set(idx)
+
+        form = ttk.Frame(dialog, padding=(16, 4))
+        form.pack(fill="x")
+        ttk.Label(form, text="新分组名").pack(side="left")
+        var_new = tk.StringVar()
+        entry = tk.Entry(
+            form, textvariable=var_new,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        entry.pack(side="left", fill="x", expand=True, padx=(8, 0), ipady=4)
+        ttk.Label(dialog, text="输入名字即新建（图标 / 标点会自动去掉）；留空则用上方选中的分组",
+                  foreground=self.c["muted"]).pack(fill="x", padx=16)
+
+        footer = ttk.Frame(dialog, padding=(16, 12))
+        footer.pack(fill="x")
+        state = ttk.Label(footer, text="", foreground=self.c["ok"])
+        state.pack(side="left")
+        ttk.Button(footer, text="取消", command=lambda: finish(False)).pack(side="right")
+        ttk.Button(footer, text="确定", style="Accent.TButton",
+                   command=lambda: finish(True)).pack(side="right", padx=(0, 8))
+
+        def finish(save: bool) -> None:
+            if save:
+                typed = var_new.get().strip()
+                if typed:
+                    target = typed
+                else:
+                    chosen = listbox.curselection()
+                    target = ordered[chosen[0]] if chosen else ""
+                group = clean_group(target)
+                if not group:
+                    state.configure(text="请选择分组或输入新分组名", foreground=self.c["warn"])
+                    return
+                self.group_overrides.set(urls, group)
+                url_set = set(urls)
+                for url in urls:
+                    rec = self.all_records.get(url)
+                    if rec is not None:
+                        rec["group"] = group
+                for rec in self.verified:
+                    if rec.get("url") in url_set:
+                        rec["group"] = group
+                changed = rewrite_result_groups(
+                    self.config_obj, {url: group for url in urls}, self.log)
+                self._save_all_records()
+                self._save_verified_state()
+                self._rebuild_all_trees()
+                self._rebuild_verified_tree()
+                self._refresh_export_after_group_change()
+                message = f"已将 {len(urls)} 条源移动到「{group}」"
+                if changed:
+                    message += f"；输出文件同步更新 {changed} 条"
+                self.lbl_all_hint.configure(text=message, foreground=self.c["ok"])
+                self.log("info", message)
+            dialog.grab_release()
+            dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+        dialog.bind("<Escape>", lambda _e: finish(False))
+        entry.bind("<Return>", lambda _e: finish(True))
+        listbox.bind("<Double-Button-1>", lambda _e: finish(True))
+        entry.focus_set()
 
     # ---------- 选择源检测 ----------
     def _source_options(self) -> list[tuple[str, str]]:
