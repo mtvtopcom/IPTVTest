@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""macOS 桌面端：数据源 / 单次运行 / 验证结果 / 所有数据源管理 / 设置 五页结构."""
+"""macOS 桌面端：数据源 / 单次验证 / 验证结果 / 所有数据源管理 / 设置 五页结构."""
 from __future__ import annotations
 
 import copy
@@ -34,7 +34,7 @@ from core.writer import (  # noqa: E402
 
 HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
-页面按使用流程排列：数据源 → 单次运行 → 验证结果 → 所有数据源管理 → 设置。
+页面按使用流程排列：数据源 → 单次验证 → 验证结果 → 所有数据源管理 → 设置。
 界面统一采用白天主题，不随 macOS 深色 / 浅色外观切换。
 
 1. 数据源
@@ -56,11 +56,12 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 只校验 http/https；mitv://、p3p:// 等协议会标为「已过滤」，
      显示在运行结果表格和 CSV 明细里，不会静默丢弃。
 
-2. 单次运行
+2. 单次验证
    · 顶部「有效源」显示当前生效的文件源 / 订阅源 / 输入源数量，「刷新」重读配置。
-   · 「选择源检测」展开常驻勾选区，列出全部数据源；勾选部分源后，
-     「排重检测」「全量检测」都只对勾选的源执行；未勾选或全选 = 检测全部源。
-     勾选区可全选 / 清空 / 刷新源列表，收起后勾选仍然保留。
+   · 「选择源检测」打开弹窗勾选源，并在弹窗内直接点「排重检测」或「全量检测」
+     开始验证；勾选状态会保留，影响页面上的「排重检测」「全量检测」，
+     未勾选或全选 = 检测全部源。弹窗可全选 / 清空 / 刷新源列表，
+     页面只显示当前源范围提示，不再常驻勾选区。
    · 只检测选中源时，结果文件会合并保留未选中源的上次成功结果，不会丢频道。
    · 「排重检测」只检测「所有数据源管理」登记簿里没有的新地址，
      原来检测过的地址一律跳过；结果文件合并上次成功源写出。
@@ -174,7 +175,7 @@ class App(tk.Tk):
         self._all_search_job = None
         self._all_dirty = 0
         self.exp = None  # 所有数据源管理导出弹窗的控件状态
-        # 不可用分析：单次运行中按大分类实时统计失败说明
+        # 不可用分析：单次验证中按大分类实时统计失败说明
         self._fail_stats: dict[str, int] = {}
         self._fail_total = 0
         # 每个数据源的条数统计：运行后由引擎写入并持久化；本地文件另有实时解析缓存
@@ -206,7 +207,7 @@ class App(tk.Tk):
         self._queue_job = self.after(120, self._drain_queue)
         self._schedule_job = self.after(30_000, self._schedule_tick)
         self.log("info", f"数据目录：{self.config_obj.home}")
-        self.log("info", "就绪。先在「数据源」页添加源，再到「单次运行」页点「排重检测」或「全量检测」。")
+        self.log("info", "就绪。先在「数据源」页添加源，再到「单次验证」页点「排重检测」或「全量检测」。")
         if not self._has_any_source():
             self._note("当前没有生效的数据源，请先添加文件源或订阅源", warn=True)
         if self.config_obj.get("api_enabled"):
@@ -481,7 +482,7 @@ class App(tk.Tk):
         self.tab_all = ttk.Frame(self.notebook)
         self.tab_settings = ttk.Frame(self.notebook)
         self.notebook.add(self.tab_sources, text="  数据源  ")
-        self.notebook.add(self.tab_run, text="  单次运行  ")
+        self.notebook.add(self.tab_run, text="  单次验证  ")
         self.notebook.add(self.tab_verify, text="  验证结果  ")
         self.notebook.add(self.tab_all, text="  所有数据源管理  ")
         self.notebook.add(self.tab_settings, text="  设置  ")
@@ -653,7 +654,7 @@ class App(tk.Tk):
         ttk.Button(valid_body, text="刷新",
                    command=self._refresh_valid_sources).pack(side="right")
 
-        runmod, run_body, self.lbl_run_state = self._module(outer, "单次运行", "就绪")
+        runmod, run_body, self.lbl_run_state = self._module(outer, "单次验证", "就绪")
         self.runmod = runmod
         runmod.pack(side="top", fill="x", pady=(0, 8))
         # 排重检测在前、全量检测在后；全量检测点击后需二次确认
@@ -664,48 +665,27 @@ class App(tk.Tk):
                                     command=lambda: self._start_run("full"))
         self.btn_start.pack(side="left", padx=(8, 0))
         self.btn_pick = ttk.Button(run_body, text="选择源检测",
-                                   command=self._toggle_source_picker)
+                                   command=self._open_source_picker)
         self.btn_pick.pack(side="left", padx=(8, 0))
         self.btn_stop = ttk.Button(run_body, text="停止", command=self._stop_run,
                                    state="disabled")
         self.btn_stop.pack(side="left", padx=(8, 0))
+        # 源范围提示（点击可打开源选择弹窗），勾选区本身不在页面常驻展示
+        self.lbl_src_scope = ttk.Label(
+            run_body, text="源范围：全部", foreground=self.c["muted"], cursor="hand2")
+        self.lbl_src_scope.pack(side="left", padx=(12, 0))
+        self.lbl_src_scope.bind("<Button-1>", lambda _e: self._open_source_picker())
         self.lbl_stats = ttk.Label(run_body, text="尚未运行", font=("Helvetica", 12))
         self.lbl_stats.pack(side="left", padx=(18, 0))
         self.progress = ttk.Progressbar(run_body, mode="determinate", maximum=1)
         self.progress.pack(side="right", fill="x", expand=True, padx=(16, 0))
 
-        # 选择源检测：常驻勾选区，点「选择源检测」展开/收起
+        # 选择源检测：勾选状态保存在弹窗中，勾选区不在页面常驻展示
         self.src_pick_vars: dict[str, tk.BooleanVar] = {}
-        self._src_pick_visible = False
-        self.src_pick = ttk.Labelframe(
-            outer, padding=8, text="选择源检测 · 勾选本次要检测的源")
-        self.src_pick_head = ttk.Frame(self.src_pick)
-        self.src_pick_head.pack(fill="x", pady=(0, 6))
-        ttk.Button(self.src_pick_head, text="全选",
-                   command=lambda: self._set_all_source_picks(True)).pack(side="left")
-        ttk.Button(self.src_pick_head, text="清空",
-                   command=lambda: self._set_all_source_picks(False)).pack(side="left", padx=(8, 0))
-        ttk.Button(self.src_pick_head, text="刷新源列表",
-                   command=self._refresh_source_picker).pack(side="left", padx=(8, 0))
-        self.lbl_src_pick_state = ttk.Label(
-            self.src_pick_head, text="未选择 = 检测全部源", foreground=self.c["ok"])
-        self.lbl_src_pick_state.pack(side="right")
-        pick_body = ttk.Frame(self.src_pick)
-        pick_body.pack(fill="both", expand=True)
-        self.src_pick_canvas = tk.Canvas(
-            pick_body, height=132, background=self.c["text_bg"], highlightthickness=0)
-        pick_vsb = ttk.Scrollbar(pick_body, orient="vertical",
-                                 command=self.src_pick_canvas.yview)
-        self.src_pick_inner = ttk.Frame(self.src_pick_canvas)
-        self.src_pick_inner.bind(
-            "<Configure>",
-            lambda _e: self.src_pick_canvas.configure(
-                scrollregion=self.src_pick_canvas.bbox("all")),
-        )
-        self.src_pick_canvas.create_window((0, 0), window=self.src_pick_inner, anchor="nw")
-        self.src_pick_canvas.configure(yscrollcommand=pick_vsb.set)
-        self.src_pick_canvas.pack(side="left", fill="both", expand=True)
-        pick_vsb.pack(side="right", fill="y")
+        self._src_pick_win = None
+        self._src_pick_inner = None
+        self.lbl_src_pick_state = None
+        self._refresh_source_picker()
 
         # 不可用分析：把检测说明按大分类实时统计，运行时可直观了解失败构成
         ana, ana_body, self.lbl_fail_state = self._module(outer, "不可用分析", "不可用 0 条")
@@ -3215,59 +3195,142 @@ class App(tk.Tk):
         return opts
 
     def _refresh_source_picker(self) -> None:
-        """按当前配置重建勾选框，保留仍存在的源的选择状态."""
+        """同步源勾选状态；若选择弹窗打开，则重建其中的勾选列表."""
         opts = self._source_options()
         keys = {key for _, key in opts}
         for key in list(self.src_pick_vars):
             if key not in keys:
                 del self.src_pick_vars[key]
-        for child in self.src_pick_inner.winfo_children():
-            child.destroy()
-        if not opts:
-            ttk.Label(self.src_pick_inner, text="暂无数据源，请先在「数据源」页添加",
-                      foreground=self.c["muted"]).pack(anchor="w", pady=4)
-        for label, key in opts:
-            var = self.src_pick_vars.get(key)
-            if var is None:
-                var = tk.BooleanVar(value=False)
-                self.src_pick_vars[key] = var
-            cb = tk.Checkbutton(
-                self.src_pick_inner, text=label, variable=var,
-                command=self._on_source_pick_changed,
-                background=self.c["text_bg"], foreground=self.c["text_fg"],
-                activebackground=self.c["text_bg"], activeforeground=self.c["text_fg"],
-                selectcolor=self.c["text_bg"], highlightthickness=0,
-                anchor="w", font=("Menlo", 11),
-            )
-            cb.pack(fill="x", padx=(2, 0), pady=1)
+        for _label, key in opts:
+            if key not in self.src_pick_vars:
+                self.src_pick_vars[key] = tk.BooleanVar(value=False)
+        inner = getattr(self, "_src_pick_inner", None)
+        if inner is not None and inner.winfo_exists():
+            for child in inner.winfo_children():
+                child.destroy()
+            if not opts:
+                ttk.Label(inner, text="暂无数据源，请先在「数据源」页添加",
+                          foreground=self.c["muted"]).pack(anchor="w", pady=4)
+            for label, key in opts:
+                cb = tk.Checkbutton(
+                    inner, text=label, variable=self.src_pick_vars[key],
+                    command=self._on_source_pick_changed,
+                    background=self.c["text_bg"], foreground=self.c["text_fg"],
+                    activebackground=self.c["text_bg"], activeforeground=self.c["text_fg"],
+                    selectcolor=self.c["text_bg"], highlightthickness=0,
+                    anchor="w", font=("Menlo", 11),
+                )
+                cb.pack(fill="x", padx=(2, 0), pady=1)
         self._on_source_pick_changed()
 
     def _on_source_pick_changed(self, *_args) -> None:
         total = len(self.src_pick_vars)
-        picked = sum(1 for v in self.src_pick_vars.values() if v.get())
-        if picked == 0:
-            text = f"未选择 = 检测全部 {total} 个源"
-        elif picked >= total:
-            text = f"已全选 {total} 个源 = 检测全部源"
+        picked_keys = [key for key, var in self.src_pick_vars.items() if var.get()]
+        picked = len(picked_keys)
+        limited = 0 < picked < total
+        if not limited:
+            text = f"未选择 = 检测全部 {total} 个源" if picked == 0 else f"已全选 {total} 个源 = 检测全部源"
+            scope = f"源范围：全部 {total} 个" if total else "源范围：暂无源"
+            scope_color = self.c["muted"]
         else:
-            text = f"已选 {picked} / {total} 个源"
-        self.lbl_src_pick_state.configure(text=text, foreground=self.c["ok"])
+            names = {"local:": "文件源", "subscribe:": "订阅源", "raw": "输入源"}
+            covered = set()
+            for key in picked_keys:
+                covered.add("raw" if key == "raw" else key.split(":", 1)[0] + ":")
+            missing = [label for prefix, label in names.items() if prefix not in covered]
+            text = f"已选 {picked} / {total} 个源" + (
+                f" · 不含{'/'.join(missing)}" if missing else "")
+            scope = f"源范围：已选 {picked}/{total}（点此修改）"
+            scope_color = self.c["warn"]
+        if hasattr(self, "lbl_src_scope"):
+            self.lbl_src_scope.configure(text=scope, foreground=scope_color)
+        state = getattr(self, "lbl_src_pick_state", None)
+        if state is not None and state.winfo_exists():
+            state.configure(text=text, foreground=scope_color if limited else self.c["ok"])
 
     def _set_all_source_picks(self, value: bool) -> None:
         for var in self.src_pick_vars.values():
             var.set(value)
         self._on_source_pick_changed()
 
-    def _toggle_source_picker(self) -> None:
-        if self._src_pick_visible:
-            self.src_pick.pack_forget()
-            self._src_pick_visible = False
-            self.btn_pick.configure(text="选择源检测")
-        else:
-            self._refresh_source_picker()
-            self.src_pick.pack(side="top", fill="x", pady=(0, 8), after=self.runmod)
-            self._src_pick_visible = True
-            self.btn_pick.configure(text="收起源选择")
+    def _open_source_picker(self) -> None:
+        """弹出「选择源检测」窗口；勾选后直接在弹窗内发起排重/全量检测."""
+        if self.engine and self.engine.running:
+            return
+        win = getattr(self, "_src_pick_win", None)
+        if win is not None and win.winfo_exists():
+            win.lift()
+            win.focus_force()
+            return
+        self._refresh_source_picker()
+        dialog = self._light_toplevel(self)
+        dialog.title("选择源检测")
+        dialog.geometry("780x520")
+        dialog.minsize(620, 420)
+        dialog.transient(self)
+        dialog.grab_set()
+        self._src_pick_win = dialog
+
+        head = ttk.Frame(dialog, padding=(16, 12, 16, 6))
+        head.pack(fill="x")
+        ttk.Label(head, text="选择源检测", style="Module.TLabel").pack(side="left")
+        self.lbl_src_pick_state = ttk.Label(head, text="", foreground=self.c["ok"])
+        self.lbl_src_pick_state.pack(side="right")
+
+        bar = ttk.Frame(dialog, padding=(16, 4))
+        bar.pack(fill="x")
+        ttk.Button(bar, text="全选",
+                   command=lambda: self._set_all_source_picks(True)).pack(side="left")
+        ttk.Button(bar, text="清空",
+                   command=lambda: self._set_all_source_picks(False)).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="刷新源列表",
+                   command=self._refresh_source_picker).pack(side="left", padx=(8, 0))
+
+        body = ttk.Frame(dialog, padding=(16, 8))
+        body.pack(fill="both", expand=True)
+        canvas = tk.Canvas(
+            body, background=self.c["text_bg"], highlightthickness=0)
+        vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>",
+                   lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        self._src_pick_inner = inner
+        self._refresh_source_picker()
+
+        ttk.Label(
+            dialog,
+            text="勾选后点下方按钮立即开始检测；未勾选或全选 = 检测全部源。"
+                 "勾选状态会保留，页面上的「排重检测 / 全量检测」同样按此范围执行。",
+            foreground=self.c["muted"], wraplength=730, justify="left",
+        ).pack(fill="x", padx=16, pady=(0, 4))
+
+        footer = ttk.Frame(dialog, padding=(16, 10))
+        footer.pack(fill="x")
+        ttk.Button(footer, text="取消", command=lambda: finish(None)).pack(side="right")
+        ttk.Button(footer, text="全量检测", style="Accent.TButton",
+                   command=lambda: finish("full")).pack(side="right", padx=(0, 8))
+        ttk.Button(footer, text="排重检测",
+                   command=lambda: finish("incremental")).pack(side="right", padx=(0, 8))
+
+        def finish(mode: str | None) -> None:
+            try:
+                dialog.grab_release()
+            except tk.TclError:
+                pass
+            self._src_pick_win = None
+            self._src_pick_inner = None
+            self.lbl_src_pick_state = None
+            dialog.destroy()
+            if mode:
+                self._start_run(mode)
+
+        dialog.protocol("WM_DELETE_WINDOW", lambda: finish(None))
+        dialog.bind("<Escape>", lambda _e: finish(None))
+        dialog.focus_force()
 
     def _selected_source_keys(self) -> set[str] | None:
         """勾选了部分源时返回标签集合；未勾/全勾都视为检测全部源."""
