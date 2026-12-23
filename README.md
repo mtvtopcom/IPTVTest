@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.8](https://img.shields.io/badge/Release-v1.1.8-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.9](https://img.shields.io/badge/Release-v1.1.9-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -81,7 +81,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.8.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.9.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -118,6 +118,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-23（v1.1.9）
+- **修复屏蔽数据源重启后丢失**：屏蔽标记此前只写在 `config/all_entries.json` 这一份大文件里，且采用直接覆盖写；一旦文件读取失败或写入被中断，启动时会用不完整（甚至空）的登记簿写回，导致屏蔽标记与历史记录被静默清空。现新增独立屏蔽清单 `config/blocked.json`，保存屏蔽地址、屏蔽时间与验证结果快照，并在启动时与登记簿双向合并自愈（任一侧丢失都能恢复），已有屏蔽数据自动兼容保留
+- **关键状态原子写入 + 备份**：`all_entries.json`、`blocked.json`、`verified_data.json` 改为「先备份 .bak → 写临时文件 → 原子替换」，主文件损坏时自动从 `.bak` 恢复；登记簿读不全时暂停写回，绝不用残缺内存覆盖磁盘
+- **修复相关连带缺陷**：修复从 `result.json` 恢复验证数据时未定义变量导致恢复中断的问题；右键菜单按实际点击的子页定位表格，避免非当前子页右键误操作；屏蔽登记簿尚未收录的地址时自动补建记录，避免「点了屏蔽却没落盘、重启后消失」
+- 帮助文本、版本号与打包信息同步
 
 ### 2026-12-23（v1.1.8）
 - **页面更名**：「单次运行」更名为「单次验证」（导航、模块标题、帮助文本、日志提示与界面截图同步）

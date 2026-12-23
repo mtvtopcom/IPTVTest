@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import queue
 import re
 import shutil
@@ -109,7 +110,9 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 屏蔽数据源：验证成功 / 验证失败页右键「屏蔽」（上方按钮栏「屏蔽」同效），
      选中的源移入「屏蔽数据源」子页，不再参与导出、验证结果页也不显示；
      屏蔽页右键可播放 / 复制 / 重测 / 删除，还可「解除屏蔽」恢复到验证结果页。
-   · 数据保存在 config/all_entries.json；只有手动「删除」才会移除记录。
+   · 数据保存在 config/all_entries.json，屏蔽清单另存 config/blocked.json
+     （两份文件自动同步、启动互相校验恢复，写入均带 .bak 备份）；
+     只有手动「删除」才会移除记录。
    · 分组名统一去掉 emoji 图标与标点，只保留文字 / 数字 / 字母
      （如「☘️浙江频道」→「浙江频道」），同名分组自动合并；启动时迁移历史数据并备份 .bak。
    · 「导出 ▾」弹窗只按分组选择内容：列表分「分组名 / 有效源（XX 条）」两列，
@@ -132,7 +135,8 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 6. 目录结构（logs 与 output 平级，都在数据目录下）
    output/  result.m3u / result.txt / result.json（含首次/最新成功时间）、*.bak 备份；
    logs/    entries-*.csv（逐条明细）、run-*.log（运行日志）、launcher.log；
-   config/  settings.json / sources.json / verified_data.json / all_entries.json。
+   config/  settings.json / sources.json / verified_data.json / all_entries.json
+            / blocked.json（屏蔽清单，含 .bak 备份）。
 
 7. 合规提示
    工具只在本机对你提供的地址做可用性校验，不采集、不转发、不分发任何内容。
@@ -198,10 +202,14 @@ class App(tk.Tk):
         self._load_settings_to_ui()
         self._refresh_ffprobe_label()
         self._refresh_source_status()
-        # 屏蔽标记需先于验证结果载入，才能把屏蔽源从验证结果页过滤掉
+        # 屏蔽标记需先于验证结果载入，才能把屏蔽源从验证结果页过滤掉；
+        # 登记簿必须先于验证结果载入，否则 result.json 回填会用空表覆盖历史数据。
+        self._all_load_failed = False
+        self._all_records_loaded = False
+        self._blocked_list: dict[str, dict] = self._load_blocked_state()
         self._blocked_urls: set[str] = self._load_blocked_urls()
-        self._load_verified_state()
         self._load_all_records()
+        self._load_verified_state()
         self.notebook.select(self.tab_sources)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._queue_job = self.after(120, self._drain_queue)
@@ -1307,18 +1315,15 @@ class App(tk.Tk):
     def _save_verified_state(self) -> None:
         """把当前验证数据（含清空后的空列表）持久保存到 config/verified_data.json."""
         try:
-            self._verified_state_path().write_text(
-                json.dumps(
-                    {
-                        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "records": self.verified,
-                    },
-                    ensure_ascii=False, indent=2,
-                ),
-                encoding="utf-8",
+            self._atomic_write_json(
+                self._verified_state_path(),
+                {
+                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "records": self.verified,
+                },
             )
-        except OSError as exc:
-            self.log("warn", f"保存验证数据状态失败：{exc}")
+        except OSError:
+            pass
 
     def _load_verified_state(self) -> None:
         """启动时优先读本机状态；没有状态文件才回落到上次 result.json."""
@@ -1370,11 +1375,14 @@ class App(tk.Tk):
                 for source in channel.get("sources", []) or []:
                     if source.get("ok") is False:
                         continue
+                    url = source.get("url") or ""
+                    if not url:
+                        continue
                     records.append({
                         "name": channel.get("name") or "",
                         "group": self.group_overrides.apply(url, channel.get("group")),
                         "logo": channel.get("logo") or "",
-                        "url": source.get("url") or "",
+                        "url": url,
                         "headers": source.get("headers") or {},
                         "delay_ms": source.get("delay_ms") or 0,
                         "speed_kbs": source.get("speed_kbs") or 0,
@@ -1851,6 +1859,48 @@ class App(tk.Tk):
     def _all_state_path(self) -> Path:
         return self.config_obj.config_dir / "all_entries.json"
 
+    def _blocked_state_path(self) -> Path:
+        return self.config_obj.config_dir / "blocked.json"
+
+    def _atomic_write_json(self, path: Path, payload: dict) -> None:
+        """原子写 JSON：先保留上一版 .bak，再写临时文件并 os.replace.
+
+        过去直接 write_text 覆盖大文件，一旦中途退出/写入中断文件会损坏，
+        下次启动时读不到记录，就会连带把屏蔽标记一起清掉。
+        """
+        tmp = path.with_name(path.name + ".tmp")
+        try:
+            if path.is_file():
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, path)
+        except OSError as exc:
+            self.log("warn", f"保存 {path.name} 失败：{exc}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _read_json_with_backup(self, path: Path, label: str) -> dict | None:
+        """读 JSON；主文件损坏时自动用 .bak 恢复，返回 None 表示两者都不可用."""
+        for candidate in (path, path.with_name(path.name + ".bak")):
+            if not candidate.is_file():
+                continue
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    if candidate is not path:
+                        self._atomic_write_json(path, data)
+                        self.log("warn", f"{label}损坏，已从 {candidate.name} 恢复")
+                    return data
+            except (OSError, ValueError):
+                continue
+        return None
+
     def _backup_before_migration(self, path: Path) -> None:
         """历史分组名迁移前留一份原文件（.bak），避免清洗写回无法回退."""
         try:
@@ -1858,12 +1908,109 @@ class App(tk.Tk):
         except OSError as exc:
             self.log("warn", f"备份 {path.name} 失败：{exc}")
 
+    def _load_blocked_state(self) -> dict[str, dict]:
+        """读取独立屏蔽清单 config/blocked.json（损坏时回退 .bak）."""
+        path = self._blocked_state_path()
+        data = self._read_json_with_backup(path, "屏蔽清单")
+        if data is None:
+            if path.is_file():
+                try:
+                    path.rename(path.with_name(path.name + ".broken"))
+                except OSError:
+                    pass
+            return {}
+        raw = data.get("blocked") or {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict] = {}
+        for url, item in raw.items():
+            if not url:
+                continue
+            info = item if isinstance(item, dict) else {}
+            snap = info.get("snapshot")
+            out[url] = {
+                "blocked_at": info.get("blocked_at") or "",
+                "snapshot": dict(snap) if isinstance(snap, dict) else None,
+            }
+        return out
+
+    def _save_blocked_state(self) -> None:
+        """把当前屏蔽源独立落盘，作为屏蔽状态的权威来源."""
+        if (getattr(self, "_all_load_failed", False)
+                or not getattr(self, "_all_records_loaded", False)):
+            return
+        blocked: dict[str, dict] = {}
+        for url, rec in self.all_records.items():
+            if not url or not rec.get("blocked"):
+                continue
+            prior = self._blocked_list.get(url) or {}
+            snap = rec.get("blocked_snapshot")
+            blocked[url] = {
+                "blocked_at": rec.get("blocked_at") or prior.get("blocked_at") or "",
+                "snapshot": (dict(snap) if isinstance(snap, dict)
+                             else prior.get("snapshot")),
+            }
+        self._blocked_list = blocked
+        self._atomic_write_json(
+            self._blocked_state_path(),
+            {
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "blocked": blocked,
+            },
+        )
+
+    def _merge_blocked_state(self) -> None:
+        """启动自愈：屏蔽清单与登记簿双向合并，任一侧丢失都能恢复."""
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        changed = 0
+        for url, info in self._blocked_list.items():
+            rec = self.all_records.get(url)
+            if rec is None:
+                snap = info.get("snapshot") or {}
+                rec = {
+                    "name": snap.get("name") or "",
+                    "group": self.group_overrides.apply(url, snap.get("group") or ""),
+                    "url": url,
+                    "source": snap.get("source") or "",
+                    "headers": dict(snap.get("headers") or {}),
+                    "ok_count": 0, "fail_count": 0,
+                    "last_status": "未验证", "last_at": "", "last_reason": "",
+                    "first_seen": info.get("blocked_at") or now,
+                }
+                self.all_records[url] = rec
+                changed += 1
+            if not rec.get("blocked"):
+                rec["blocked"] = True
+                changed += 1
+            if not rec.get("blocked_snapshot") and isinstance(info.get("snapshot"), dict):
+                rec["blocked_snapshot"] = dict(info["snapshot"])
+                changed += 1
+            if info.get("blocked_at") and not rec.get("blocked_at"):
+                rec["blocked_at"] = info["blocked_at"]
+        for url, rec in self.all_records.items():
+            if rec.get("blocked") and url not in self._blocked_list:
+                self._blocked_list[url] = {
+                    "blocked_at": rec.get("blocked_at") or now,
+                    "snapshot": (dict(rec["blocked_snapshot"])
+                                 if isinstance(rec.get("blocked_snapshot"), dict)
+                                 else None),
+                }
+                changed += 1
+        self._blocked_urls = {u for u, r in self.all_records.items() if r.get("blocked")}
+        if changed:
+            self._save_all_records()
+            self.log("info", f"已校验并同步屏蔽清单（{len(self._blocked_urls)} 条）")
+
     def _load_all_records(self) -> None:
         path = self._all_state_path()
-        if not path.is_file():
+        data = self._read_json_with_backup(path, "所有数据源登记簿")
+        if data is None:
+            # 关键保护：登记簿读不全时绝不用空表/残表写回覆盖磁盘，
+            # 否则屏蔽标记和全部历史统计会被一次性清空。
+            self._all_load_failed = True
+            self.log("warn", "所有数据源登记簿与备份均不可用，已暂停写入以保护历史数据")
             return
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
             dirty = 0
             for rec in data.get("records") or []:
                 url = rec.get("url") or ""
@@ -1874,33 +2021,39 @@ class App(tk.Tk):
                     rec["group"] = cleaned
                     dirty += 1
                 self.all_records[url] = rec
+            self._all_records_loaded = True
             if dirty:
                 self._backup_before_migration(path)
                 self._save_all_records()
                 self.log("info", f"已整理 {dirty} 条记录的分组名"
                                  f"（去掉图标 / 符号，同名分组已合并），"
                                  f"原文件备份为 {path.name}.bak")
+            self._merge_blocked_state()
             self._sync_all_from_result()
             self._rebuild_all_trees()
-            self.log("info", f"已载入历史数据记录 {len(self.all_records)} 条")
+            self.log("info", f"已载入历史数据记录 {len(self.all_records)} 条"
+                             f"（屏蔽 {len(self._blocked_urls)} 条）")
         except Exception as exc:
+            self._all_load_failed = True
             self.log("warn", f"读取所有数据源记录失败：{exc}")
 
     def _save_all_records(self) -> None:
+        if (getattr(self, "_all_load_failed", False)
+                or not getattr(self, "_all_records_loaded", False)):
+            self.log("warn", "登记簿未完整载入，已跳过保存以保护现有数据")
+            return
         try:
-            self._all_state_path().write_text(
-                json.dumps(
-                    {
-                        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "records": list(self.all_records.values()),
-                    },
-                    ensure_ascii=False, indent=2,
-                ),
-                encoding="utf-8",
+            self._atomic_write_json(
+                self._all_state_path(),
+                {
+                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "records": list(self.all_records.values()),
+                },
             )
             self._all_dirty = 0
-        except OSError as exc:
-            self.log("warn", f"保存所有数据源记录失败：{exc}")
+            self._save_blocked_state()
+        except OSError:
+            pass
 
     def _sync_all_from_result(self) -> None:
         """把 result.json 里的历史成功源并入登记簿（只补缺失的 URL，不重复计数）.
@@ -2007,18 +2160,17 @@ class App(tk.Tk):
         return bool(rec.get("blocked"))
 
     def _load_blocked_urls(self) -> set[str]:
-        """启动时从登记簿读取屏蔽地址集合（供验证结果页提前过滤）."""
+        """启动时读取屏蔽地址集合：独立清单与登记簿取并集（供验证结果页提前过滤）."""
+        urls: set[str] = set((self._blocked_list or {}).keys())
         path = self._all_state_path()
-        urls: set[str] = set()
-        if not path.is_file():
-            return urls
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            for rec in data.get("records") or []:
-                if rec.get("blocked") and rec.get("url"):
-                    urls.add(rec["url"])
-        except Exception:
-            pass
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                for rec in data.get("records") or []:
+                    if rec.get("blocked") and rec.get("url"):
+                        urls.add(rec["url"])
+            except Exception:
+                pass
         return urls
 
     def _blocked_snapshot(self, url: str) -> dict | None:
@@ -2037,10 +2189,24 @@ class App(tk.Tk):
             return 0
         url_set = set(urls)
         restored = 0
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         for url in url_set:
             rec = self.all_records.get(url)
             if rec is None:
-                continue
+                # 验证结果页里可能存在登记簿尚未收录的地址，补建后再屏蔽，
+                # 避免「点了屏蔽却没落盘、重启后消失」
+                src = self._find_verified(url) or {}
+                rec = {
+                    "name": src.get("name") or "",
+                    "group": self.group_overrides.apply(url, src.get("group") or ""),
+                    "url": url,
+                    "source": src.get("source") or "",
+                    "headers": dict(src.get("headers") or {}),
+                    "ok_count": 0, "fail_count": 0,
+                    "last_status": "未验证", "last_at": "", "last_reason": "",
+                    "first_seen": now,
+                }
+                self.all_records[url] = rec
             # 若该源在验证结果页，保存完整快照供解除屏蔽时恢复
             verified = self._find_verified(url)
             if verified is not None:
@@ -2058,6 +2224,7 @@ class App(tk.Tk):
                     "last_ok_at": rec.get("last_at") or "",
                 }
             rec["blocked"] = True
+            rec["blocked_at"] = now
             self._blocked_urls.add(url)
         if restored:
             self.verified = [r for r in self.verified if r.get("url") not in url_set]
@@ -2079,6 +2246,7 @@ class App(tk.Tk):
             if rec is None:
                 continue
             rec.pop("blocked", None)
+            rec.pop("blocked_at", None)
             self._blocked_urls.discard(url)
             snap = rec.pop("blocked_snapshot", None)
             if isinstance(snap, dict) and snap.get("url") == url:
@@ -2905,6 +3073,7 @@ class App(tk.Tk):
         for url in urls:
             self.all_records.pop(url or "", None)
             self._blocked_urls.discard(url or "")
+            self._blocked_list.pop(url or "", None)
         self.verified = [r for r in self.verified if r.get("url") not in urls]
         self._save_verified_state()
         self._rebuild_verified_tree()
@@ -2943,6 +3112,15 @@ class App(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _show_all_menu(self, event) -> None:
+        # 右键事件可能来自未选中的子页；先切到实际被点击的子页，
+        # 避免菜单与「屏蔽 / 删除 / 解除屏蔽」命令作用到错误的表格上。
+        widget = getattr(event, "widget", None)
+        if widget is getattr(self, "tree_all_ok", None):
+            self.all_sub.select(self.all_ok_tab)
+        elif widget is getattr(self, "tree_all_bad", None):
+            self.all_sub.select(self.all_bad_tab)
+        elif widget is getattr(self, "tree_all_blocked", None):
+            self.all_sub.select(self.all_blocked_tab)
         tree = self._active_all_tree()
         row = tree.identify_row(event.y)
         if row and row not in tree.selection():
