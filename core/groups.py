@@ -117,6 +117,16 @@ class GroupOverrides:
             self.save()
         return len(targets)
 
+    def set_many(self, url_groups: dict[str, str]) -> int:
+        """批量写入 URL → 分组名，一次落盘；用于分组名称管理的合并 / 替换."""
+        cleaned = {str(url): clean_group(group)
+                   for url, group in url_groups.items() if url and clean_group(group)}
+        if not cleaned:
+            return 0
+        self.data.update(cleaned)
+        self.save()
+        return len(cleaned)
+
     def groups(self) -> list[str]:
         return sorted(set(self.data.values()), key=str.casefold)
 
@@ -126,3 +136,63 @@ class GroupOverrides:
         self.data.pop(url, None)
         self.save()
         return True
+
+
+class GroupCatalog:
+    """分组名称目录：保存用户新建 / 管理过的分组名，空分组也能跨重启保留.
+
+    与 GroupOverrides（URL → 分组名）互补：目录负责「有哪些分组名」，
+    覆盖表负责「每条源属于哪个分组」。分组管理弹窗展示的分组全集 =
+    目录 ∪ 覆盖表 ∪ 登记簿里实际出现的分组。
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.groups: list[str] = []
+        self.load()
+
+    def load(self) -> None:
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = payload.get("groups") or []
+            seen: set[str] = set()
+            out: list[str] = []
+            for name in raw:
+                cleaned = clean_group(str(name))
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    out.append(cleaned)
+            self.groups = out
+        except (OSError, ValueError, TypeError):
+            self.groups = []
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "groups": self.groups,
+                },
+                ensure_ascii=False, indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    def add(self, *names: str) -> int:
+        """加入若干分组名，返回真正新增的个数."""
+        seen = set(self.groups)
+        added = 0
+        for name in names:
+            cleaned = clean_group(name)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                self.groups.append(cleaned)
+                added += 1
+        if added:
+            self.groups.sort(key=str.casefold)
+            self.save()
+        return added
+
+    def names(self) -> list[str]:
+        return sorted(self.groups, key=str.casefold)

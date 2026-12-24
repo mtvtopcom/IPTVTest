@@ -26,7 +26,7 @@ from core.config import DEFAULT_SETTINGS, Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.checker import check_entry  # noqa: E402
 from core.fetcher import decode_bytes  # noqa: E402
-from core.groups import GroupOverrides, clean_group, group_label  # noqa: E402
+from core.groups import GroupCatalog, GroupOverrides, clean_group, group_label  # noqa: E402
 from core.models import Entry  # noqa: E402
 from core.parser import parse_auto  # noqa: E402
 from core.writer import (  # noqa: E402
@@ -106,6 +106,13 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
      正 / 倒序排列，并可搜索分组名快速定位；同步更新管理页、验证结果、
      导出弹窗与 result.m3u / txt / json，且之后的重测 / 全量检测不会把
      手动分组改回去。
+   · 顶部「分组名称管理」：集中管理全部分组名，提供「新建分组」「合并分组」
+     「关键字替换」三个功能。搜索分组名后默认全选命中分组，可逐条取消；
+     列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可正 / 倒序排列。
+     新建的分组存入持久目录（含空分组，重启仍在，并可在「更改分组」里选用）；
+     合并 = 把勾选分组的全部源统一改为目标分组名；关键字替换 = 对勾选分组名
+     做查找替换（结果为空自动跳过）。改名同时作用于成功 / 失败 / 屏蔽全部数据，
+     并同步持久覆盖、屏蔽快照、验证结果内存列表、导出弹窗与 result 输出文件。
    · 屏蔽数据源：验证成功 / 验证失败页右键「屏蔽」（上方按钮栏「屏蔽」同效），
      选中的源移入「屏蔽数据源」子页，不再参与导出、验证结果页也不显示；
      屏蔽页右键可播放 / 复制 / 重测 / 删除，还可「解除屏蔽」恢复到验证结果页。
@@ -135,7 +142,8 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    output/  result.m3u / result.txt / result.json（含首次/最新成功时间）、*.bak 备份；
    logs/    entries-*.csv（逐条明细）、run-*.log（运行日志）、launcher.log；
    config/  settings.json / sources.json / all_entries.json / group_overrides.json
-            / blocked.json（屏蔽清单，含 .bak 备份）。
+            / groups_catalog.json（分组名称目录）/ blocked.json（屏蔽清单），
+            关键状态写入均带 .bak 备份。
 
 7. 合规提示
    工具只在本机对你提供的地址做可用性校验，不采集、不转发、不分发任何内容。
@@ -158,6 +166,8 @@ class App(tk.Tk):
         self.config_obj = Config()
         # 手动「更改分组」的持久映射：解析/登记/验证结果/输出都以它为准
         self.group_overrides = GroupOverrides(self.config_obj.group_overrides_path)
+        # 分组名称目录：持久保存新建 / 管理过的分组名（含空分组）
+        self.group_catalog = GroupCatalog(self.config_obj.group_catalog_path)
         self.queue: queue.Queue = queue.Queue()
         self.engine: Engine | None = None
         self.results: list = []
@@ -2381,6 +2391,8 @@ class App(tk.Tk):
         self.lbl_all_count.pack(side="left", padx=10)
         ttk.Button(head, text="导出 ▾", style="Accent.TButton",
                    command=self._open_all_export).pack(side="right")
+        ttk.Button(head, text="分组名称管理",
+                   command=self._open_group_manager).pack(side="right", padx=(0, 8))
 
         # 搜索模块：与验证结果页一致
         search, search_body, self.lbl_all_search_state = self._module(
@@ -3275,6 +3287,386 @@ class App(tk.Tk):
         self._refresh_export_groups()
         self._export_update_count()
 
+    # ---------- 分组名称管理 ----------
+    def _group_manager_stats(self) -> dict[str, dict[str, int]]:
+        """统计每个分组的成功 / 失败 / 屏蔽条数；分组全集 = 目录 ∪ 覆盖表 ∪ 登记簿."""
+        stats: dict[str, dict[str, int]] = {}
+
+        def slot(name: str) -> dict[str, int]:
+            return stats.setdefault(name, {"ok": 0, "bad": 0, "blocked": 0,
+                                           "total": 0})
+
+        for label in self.group_catalog.names():
+            slot(label)
+        for label in self.group_overrides.groups():
+            slot(label)
+        for rec in self.all_records.values():
+            label = group_label(rec.get("group"))
+            item = slot(label)
+            if self._is_blocked(rec):
+                item["blocked"] += 1
+            elif rec.get("last_status") == "成功":
+                item["ok"] += 1
+            else:
+                item["bad"] += 1
+            item["total"] += 1
+        return stats
+
+    def _apply_group_rename(self, mapping: dict[str, str]) -> dict[str, int]:
+        """把旧分组名批量改为新分组名，全链路同步；返回影响条数.
+
+        mapping: 显示分组名（「未分组」代表空分组）→ clean_group 后的新名。
+        同步范围：group_overrides 持久覆盖、all_entries 登记簿、blocked.json
+        屏蔽快照、验证结果页成功/失败内存列表、输出文件 result.json/m3u/txt、
+        分组目录与导出弹窗索引。
+        """
+        if not mapping:
+            return {"urls": 0, "output": 0}
+        url_groups: dict[str, str] = {}
+        for url, rec in self.all_records.items():
+            new = mapping.get(group_label(rec.get("group")))
+            if new is None:
+                continue
+            rec["group"] = new
+            snap = rec.get("blocked_snapshot")
+            if isinstance(snap, dict) and snap.get("group"):
+                snap["group"] = new
+            url_groups[url] = new
+        if not url_groups:
+            return {"urls": 0, "output": 0}
+        self.group_overrides.set_many(url_groups)
+        for url, new in url_groups.items():
+            info = self._blocked_list.get(url)
+            if isinstance(info, dict) and isinstance(info.get("snapshot"), dict):
+                info["snapshot"]["group"] = new
+        self._save_blocked_state()
+        for rec in self.verified + self.failed:
+            new = mapping.get(group_label(rec.get("group")))
+            if new is not None:
+                rec["group"] = new
+        self.group_catalog.add(*set(mapping.values()))
+        output_changed = rewrite_result_groups(
+            self.config_obj, url_groups, self.log)
+        self._save_all_records()
+        self._rebuild_all_trees()
+        self._rebuild_verified_tree()
+        self._refresh_export_after_group_change()
+        return {"urls": len(url_groups), "output": output_changed}
+
+    def _open_group_manager(self) -> None:
+        """分组名称管理：新建分组名、合并分组、分组名关键字替换."""
+        dialog = self._light_toplevel(self)
+        dialog.title("分组名称管理")
+        dialog.geometry("720x680")
+        dialog.minsize(620, 560)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        head = ttk.Frame(dialog, padding=(16, 14, 16, 4))
+        head.pack(fill="x")
+        ttk.Label(head, text="分组名称管理", style="Module.TLabel").pack(side="left")
+        ttk.Label(head, text="同步作用于成功 / 失败 / 屏蔽全部数据",
+                  foreground=self.c["ok"]).pack(side="right")
+
+        search_bar = ttk.Frame(dialog, padding=(16, 2, 16, 4))
+        search_bar.pack(fill="x")
+        ttk.Label(search_bar, text="搜索分组名").pack(side="left")
+        var_search = tk.StringVar()
+        search_entry = tk.Entry(
+            search_bar, textvariable=var_search,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        search_entry.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=4)
+        self._bind_entry_menu(search_entry)
+        ttk.Button(search_bar, text="清空搜索",
+                   command=lambda: var_search.set("")).pack(side="right")
+        ttk.Label(dialog,
+                  text="搜索后默认全选命中分组，可逐条取消；「选」表头可全选 / 清空当前结果",
+                  foreground=self.c["muted"]).pack(fill="x", padx=16)
+
+        body = ttk.Frame(dialog, padding=(16, 8))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        columns = ("sel", "group", "count", "detail")
+        tree = ttk.Treeview(
+            body, columns=columns, show="headings", height=12,
+            selectmode="extended")
+        widths = {"sel": 44, "group": 220, "count": 84, "detail": 300}
+        for col in columns:
+            tree.column(col, width=widths[col], minwidth=widths[col],
+                        anchor="center" if col in ("sel", "count") else "w",
+                        stretch=(col == "detail"))
+        vsb = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        tree.tag_configure("empty", foreground=self.c["muted"])
+
+        st = {"sort_col": "count", "sort_rev": True, "visible": [], "job": None}
+        stats_box: dict[str, dict[str, int]] = {}
+
+        def _update_headings() -> None:
+            for col, title in (("sel", "选"), ("group", "分组名"),
+                               ("count", "数量"), ("detail", "数据分布")):
+                arrow = ""
+                if col == st["sort_col"]:
+                    arrow = " ▼" if st["sort_rev"] else " ▲"
+                tree.heading(col, text=title + arrow,
+                             command=(_toggle_all if col == "sel"
+                                      else lambda c=col: _sort_by(c)))
+
+        def _sorted(visible: list[str]) -> list[str]:
+            ordered = sorted(visible, key=lambda g: g.casefold())
+            if st["sort_col"] == "count":
+                return sorted(ordered, key=lambda g: stats_box.get(g, {}).get("total", 0),
+                              reverse=st["sort_rev"])
+            return ordered[::-1] if st["sort_rev"] else ordered
+
+        def _sync_checks() -> None:
+            selected = set(tree.selection())
+            for iid in tree.get_children():
+                mark = "☑" if iid in selected else "☐"
+                if tree.set(iid, "sel") != mark:
+                    tree.set(iid, "sel", mark)
+            picked = len([i for i in selected if i in st["visible"]])
+            lbl_sel.configure(text=f"已选 {picked} 个分组 · 命中 {len(st['visible'])} 个"
+                                   f" · 共 {len(stats_box)} 个分组")
+            for label in sel_labels:
+                label.configure(text=f"当前勾选 {picked} 个分组")
+
+        def _refresh(reset_picks: bool = False) -> None:
+            st["job"] = None
+            stats_box.clear()
+            stats_box.update(self._group_manager_stats())
+            term = (var_search.get() or "").strip().casefold()
+            visible = [g for g in stats_box if not term or term in g.casefold()]
+            st["visible"] = _sorted(visible)
+            tree.delete(*tree.get_children())
+            for group in st["visible"]:
+                item = stats_box[group]
+                tree.insert(
+                    "", "end", iid=group,
+                    values=("☐", group, f"{item['total']} 条",
+                            f"成功 {item['ok']} / 失败 {item['bad']}"
+                            f" / 屏蔽 {item['blocked']}"),
+                    tags=("empty",) if item["total"] == 0 else (),
+                )
+            if reset_picks:
+                tree.selection_set(st["visible"])
+            else:
+                valid = [i for i in tree.selection() if i in st["visible"]]
+                tree.selection_set(valid)
+            _update_headings()
+            _sync_checks()
+            combo.configure(values=list(stats_box))
+
+        def _sort_by(col: str) -> None:
+            if st["sort_col"] == col:
+                st["sort_rev"] = not st["sort_rev"]
+            else:
+                st["sort_col"] = col
+                st["sort_rev"] = (col == "count")
+            _refresh()
+
+        def _toggle_all() -> None:
+            if not st["visible"]:
+                return
+            if len(tree.selection()) >= len(st["visible"]):
+                tree.selection_remove(tree.selection())
+            else:
+                tree.selection_set(st["visible"])
+            _sync_checks()
+
+        def _on_search(*_args) -> None:
+            if st["job"]:
+                try:
+                    self.after_cancel(st["job"])
+                except (tk.TclError, ValueError):
+                    pass
+            st["job"] = self.after(160, lambda: _refresh(reset_picks=True))
+
+        tree.bind("<<TreeviewSelect>>", lambda _e: _sync_checks())
+        var_search.trace_add("write", _on_search)
+
+        sel_bar = ttk.Frame(dialog, padding=(16, 2))
+        sel_bar.pack(fill="x")
+        lbl_sel = ttk.Label(sel_bar, text="", foreground=self.c["ok"])
+        lbl_sel.pack(side="left")
+        sel_labels: list[ttk.Label] = []
+        state = ttk.Label(sel_bar, text="", foreground=self.c["ok"])
+        state.pack(side="right")
+
+        tabs = ttk.Notebook(dialog, padding=(16, 6))
+        tabs.pack(fill="x")
+
+        # 功能 1：新建分组名
+        new_tab = ttk.Frame(tabs, padding=12)
+        tabs.add(new_tab, text="  新建分组  ")
+        ttk.Label(new_tab, text="新分组名").pack(side="left")
+        var_new = tk.StringVar()
+        new_entry = tk.Entry(
+            new_tab, textvariable=var_new,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        new_entry.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=4)
+        self._bind_entry_menu(new_entry)
+        lbl_new_sel = ttk.Label(new_tab, text="", foreground=self.c["muted"])
+        sel_labels.append(lbl_new_sel)
+        ttk.Button(new_tab, text="新建分组",
+                   command=lambda: _do_create()).pack(side="right")
+
+        # 功能 2：合并分组
+        merge_tab = ttk.Frame(tabs, padding=12)
+        tabs.add(merge_tab, text="  合并分组  ")
+        ttk.Label(merge_tab, text="目标分组名").pack(side="left")
+        var_target = tk.StringVar()
+        combo = ttk.Combobox(merge_tab, textvariable=var_target, width=18)
+        combo.pack(side="left", padx=(8, 8))
+        lbl_merge_sel = ttk.Label(merge_tab, text="", foreground=self.c["muted"])
+        sel_labels.append(lbl_merge_sel)
+        ttk.Button(merge_tab, text="确认合并", style="Accent.TButton",
+                   command=lambda: _do_merge()).pack(side="right")
+
+        # 功能 3：分组名关键字替换
+        repl_tab = ttk.Frame(tabs, padding=12)
+        tabs.add(repl_tab, text="  关键字替换  ")
+        ttk.Label(repl_tab, text="查找").pack(side="left")
+        var_find = tk.StringVar()
+        find_entry = tk.Entry(
+            repl_tab, textvariable=var_find, width=14,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        find_entry.pack(side="left", padx=(6, 10), ipady=4)
+        self._bind_entry_menu(find_entry)
+        ttk.Label(repl_tab, text="替换为").pack(side="left")
+        var_repl = tk.StringVar()
+        repl_entry = tk.Entry(
+            repl_tab, textvariable=var_repl, width=14,
+            background=self.c["text_bg"], foreground=self.c["text_fg"],
+            insertbackground=self.c["caret"],
+            selectbackground=self.c["sel_bg"], selectforeground=self.c["sel_fg"],
+            highlightthickness=1, highlightbackground=self.c["muted"],
+            relief="flat", borderwidth=0, font=("Helvetica", 12),
+        )
+        repl_entry.pack(side="left", padx=(6, 8), ipady=4)
+        self._bind_entry_menu(repl_entry)
+        lbl_repl_sel = ttk.Label(repl_tab, text="", foreground=self.c["muted"])
+        sel_labels.append(lbl_repl_sel)
+        ttk.Button(repl_tab, text="确认替换", style="Accent.TButton",
+                   command=lambda: _do_replace()).pack(side="right")
+
+        ttk.Label(dialog,
+                  text="新建的分组会持久保存；合并 / 替换会对勾选分组内的全部源生效，"
+                       "并同步输出文件；「未分组」代表没有分组名的源。",
+                  foreground=self.c["muted"]).pack(fill="x", padx=16, pady=(4, 0))
+
+        def _report(action: str, result: dict[str, int], groups: int) -> None:
+            msg = (f"{action} {groups} 个分组，修改 {result['urls']} 条源"
+                   + (f"；输出文件同步 {result['output']} 条"
+                      if result["output"] else ""))
+            state.configure(text=msg, foreground=self.c["ok"])
+            self.lbl_all_hint.configure(text=msg, foreground=self.c["ok"])
+            self.log("info", msg)
+
+        def _do_create() -> None:
+            group = clean_group(var_new.get())
+            if not group:
+                state.configure(text="请输入新分组名", foreground=self.c["warn"])
+                return
+            added = self.group_catalog.add(group)
+            var_new.set("")
+            _refresh()
+            state.configure(
+                text=(f"已新建分组「{group}」" if added
+                      else f"分组「{group}」已存在"),
+                foreground=self.c["ok"],
+            )
+
+        def _do_merge() -> None:
+            target = clean_group(var_target.get())
+            if not target:
+                state.configure(text="请填写或选择目标分组名",
+                                foreground=self.c["warn"])
+                return
+            picked = [g for g in st["visible"] if g in tree.selection()]
+            if not picked:
+                state.configure(text="请先勾选要合并的分组",
+                                foreground=self.c["warn"])
+                return
+            mapping = {g: target for g in picked}
+            result = self._apply_group_rename(mapping)
+            _refresh()
+            _report("已合并", result, len(picked))
+
+        def _do_replace() -> None:
+            find = var_find.get()
+            if not find:
+                state.configure(text="请输入要查找的关键字",
+                                foreground=self.c["warn"])
+                return
+            repl = var_repl.get()
+            picked = [g for g in st["visible"] if g in tree.selection()]
+            if not picked:
+                state.configure(text="请先勾选要替换的分组",
+                                foreground=self.c["warn"])
+                return
+            mapping: dict[str, str] = {}
+            skipped = 0
+            for old in picked:
+                new = clean_group(old.replace(find, repl))
+                if new and new != old:
+                    mapping[old] = new
+                elif not new:
+                    skipped += 1
+            if not mapping:
+                state.configure(
+                    text="勾选的分组名中没有可替换的关键字"
+                         + ("（替换结果为空已跳过）" if skipped else ""),
+                    foreground=self.c["warn"],
+                )
+                return
+            result = self._apply_group_rename(mapping)
+            _refresh()
+            _report("已替换", result, len(mapping))
+            if skipped:
+                state.configure(text=state.cget("text") + f"；{skipped} 个分组结果为空已跳过",
+                                foreground=self.c["warn"])
+
+        def finish() -> None:
+            if st["job"]:
+                try:
+                    self.after_cancel(st["job"])
+                except (tk.TclError, ValueError):
+                    pass
+            dialog.grab_release()
+            dialog.destroy()
+
+        footer = ttk.Frame(dialog, padding=(16, 10))
+        footer.pack(fill="x")
+        ttk.Button(footer, text="关闭", command=finish).pack(side="right")
+
+        dialog.protocol("WM_DELETE_WINDOW", finish)
+        dialog.bind("<Escape>", lambda _e: finish())
+        new_entry.bind("<Return>", lambda _e: _do_create())
+        combo.bind("<Return>", lambda _e: _do_merge())
+        find_entry.bind("<Return>", lambda _e: _do_replace())
+        repl_entry.bind("<Return>", lambda _e: _do_replace())
+        _refresh(reset_picks=True)
+        search_entry.focus_set()
+
     def _open_change_group(self) -> None:
         """把「验证成功」页选中的源移动到已有分组或新分组，并持久保留."""
         records = [r for r in self._selected_all_records()
@@ -3294,6 +3686,8 @@ class App(tk.Tk):
             if label != "未分组":
                 counts[label] = counts.get(label, 0) + 1
         for label in self.group_overrides.groups():
+            counts.setdefault(label, 0)
+        for label in self.group_catalog.names():
             counts.setdefault(label, 0)
         groups = list(counts)
         current = group_label(records[0].get("group"))

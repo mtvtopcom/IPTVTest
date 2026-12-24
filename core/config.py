@@ -94,6 +94,8 @@ class Config:
         self.sources_path = self.config_dir / "sources.json"
         # 手动「更改分组」的持久映射（URL → 分组名）
         self.group_overrides_path = self.config_dir / "group_overrides.json"
+        # 分组名称管理里新建 / 管理过的分组目录（含暂无源归属的空分组）
+        self.group_catalog_path = self.config_dir / "groups_catalog.json"
 
         self.settings = _merge_defaults(
             _read_json(self.settings_path, DEFAULT_SETTINGS), DEFAULT_SETTINGS

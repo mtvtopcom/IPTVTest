@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.12](https://img.shields.io/badge/Release-v1.1.12-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.13](https://img.shields.io/badge/Release-v1.1.13-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -43,6 +43,10 @@
 
 ![更改分组弹窗](docs/screenshots/08-change-group.png)
 
+**分组名称管理**：新建分组名（持久目录）、搜索后勾选合并分组、分组名关键字替换，覆盖成功 / 失败 / 屏蔽全部数据
+
+![分组名称管理弹窗](docs/screenshots/10-group-manager.png)
+
 **设置**：检测参数、深度校验、黑白名单、定时更新、本地 API
 
 ![设置页](docs/screenshots/05-settings.png)
@@ -60,7 +64,8 @@
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败 / 屏蔽数据源」三个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空；成功 / 失败页可把源「屏蔽」到第三页（不再导出 / 不显示），屏蔽页可解除屏蔽或真删除
   - **分组名统一**：解析时去掉 emoji 图标与标点，只保留文字 / 数字 / 字母（`☘️浙江频道`→`浙江频道`、`🌊港·澳·台`→`港澳台`、`VOD Movies (EN)`→`VOD Movies EN`）；同名分组自动合并。历史数据在启动时迁移一次，写回前自动备份 `.bak`，页面分组列与导出文件同步生效
   - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
-  - **右键更改分组**：在「验证成功」页勾选多条源，右键选「更改分组…」，弹窗按「分组名 / 数量」两列展示（表头可正 / 倒序，数量按数值排），可搜索分组名快速定位；从已有分组里选或输入新名字直接新建；同步更新管理页列表、验证结果页、导出弹窗与 `result.m3u/txt/json`（写回前自动备份 `.bak`），之后的重测 / 全量检测也不会把手动分组改回去
+  - **右键更改分组**：在「验证成功」页勾选多条源，右键选「更改分组…」，弹窗按「分组名 / 数量」两列展示（表头可正 / 倒序，数量按数值排），可搜索分组名快速定位；从已有分组里选或输入新名字直接新建（含「分组名称管理」里新建的空分组）；同步更新管理页列表、验证结果页、导出弹窗与 `result.m3u/txt/json`（写回前自动备份 `.bak`），之后的重测 / 全量检测也不会把手动分组改回去
+  - **分组名称管理**：顶部「分组名称管理」按钮提供 **新建分组 / 合并分组 / 关键字替换**。搜索分组名后默认全选命中分组、可逐条取消（「选」表头全选 / 清空仅作用当前过滤结果），列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可排序；新建的分组名存入持久目录 `config/groups_catalog.json`（空分组重启仍在，可在「更改分组」选用）；合并把勾选分组内全部源统一改名为目标分组名；关键字替换对勾选分组名做查找替换（结果为空自动跳过）。改名同步作用于 **成功 / 失败 / 屏蔽全部数据**，包括持久覆盖、屏蔽快照、验证结果页内存列表、导出弹窗与 `result.m3u/txt/json`
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
 - **深度校验**：HTTP 流探测之外，用 ffprobe 抓取分片解析真实分辨率、编码等信息；同时统计延迟、速率
 - **统一白天主题**：取消自动跟随 macOS 深浅色外观的双主题，五个页面与所有弹窗固定同一套浅色配色（浅灰面板 / 白底深字 / 蓝绿强调色），系统切到深色模式也不会变色
@@ -81,7 +86,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.12.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.13.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -118,6 +123,11 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-24（v1.1.13）
+- **新增「分组名称管理」**：在「所有数据源管理」顶部新增按钮，弹窗支持「新建分组」「合并分组」「分组名关键字替换」；搜索分组名关键字后默认全选命中分组、可逐条取消，列表显示成功 / 失败 / 屏蔽三类条数与合计，表头可正 / 倒序排列
+- **持久分组目录**：新增 `config/groups_catalog.json`，新建的分组名（含暂无源的空分组）跨重启保留，并可在「更改分组」弹窗里选用；`group_overrides.json` 新增 `set_many()` 批量落盘
+- **全链路同步**：合并 / 替换对勾选分组内的全部源生效，无论验证成功、验证失败还是屏蔽数据，同步更新 `all_entries.json`、`blocked.json` 屏蔽快照、`group_overrides.json`、验证结果页内存列表、导出弹窗分组索引与 `result.json/m3u/txt`；替换结果为空自动跳过，新名字自动清洗图标 / 标点
 
 ### 2026-12-24（v1.1.12）
 - **修复启动后窗口无法拖动 / 缩放**：此前 `_fit_window()` 把窗口最小尺寸锁死为当前尺寸（如 1312×950），加上标题栏后超出 macOS 菜单栏与 Dock 之间的可用工作区，窗口被系统约束在顶部边缘，表现为拖不动。现改为预留菜单栏 / Dock / 标题栏空间（宽 -160、高 -180），最小尺寸固定为不超过工作区的 960×620，允许自由拖动与缩放
