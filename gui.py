@@ -75,19 +75,18 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 
 3. 验证结果
    · 分「验证成功」「验证失败」两个子页（参考所有数据源管理页）：
-     「验证成功」显示本次运行可用源或本机保存的验证数据（重启后自动载入），
-     含「首次验证成功」「最新验证成功」两列；「验证失败」显示本次运行的
-     失败 / 已过滤源及失败原因，仅在内存中保留，重启或下次检测后清空。
-   · 「打开输出目录」可直达 result 文件所在位置；「重新载入」从上次 result.json
-     恢复成功列表（同时清空失败列表）。
+     只显示本次单次验证的实测结果，不载入任何历史数据，重启或下次检测后清空。
+     「验证成功」含「首次验证成功」「最新验证成功」两列；「验证失败」显示
+     失败 / 已过滤源及失败原因。
+   · 「打开输出目录」可直达 result 文件所在位置；排重检测 / 选择源检测合并
+     上次成功结果只写入 result 文件，不回填到本页。
    · 搜索与排序对两个子页同时生效：范围可选「全部 / 频道 / 分组 / 地址 /
      分辨率 / 深度校验 / 来源 / 状态 / 失败原因」，关键词支持空格分隔多条件；
      点击表头可在正 / 倒序间切换，分辨率按宽×高数值排序。
    · 列表上方按钮与右键菜单（播放 / 复制 / 重测 / 删除、全选、行首勾选列）
      均按当前子页生效；失败页重测成功会自动移入「验证成功」，成功页重测失败
      则移入「验证失败」；播放只支持单条源，复制 / 重测 / 删除支持多条。
-   · 「清空所有验证数据」需二次确认，一次清空成功 + 失败两个列表；
-     成功数据会持久保存，重启不会自动恢复，需要时点「重新载入」恢复。
+   · 「清空所有验证数据」需二次确认，一次清空成功 + 失败两个列表。
    · 双击行复制地址；「导出 ▾」仅在「验证成功」页可用，支持 M3U / TXT，
      格式与输出目录里的 result 文件一致。
 
@@ -135,7 +134,7 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 6. 目录结构（logs 与 output 平级，都在数据目录下）
    output/  result.m3u / result.txt / result.json（含首次/最新成功时间）、*.bak 备份；
    logs/    entries-*.csv（逐条明细）、run-*.log（运行日志）、launcher.log；
-   config/  settings.json / sources.json / verified_data.json / all_entries.json
+   config/  settings.json / sources.json / all_entries.json / group_overrides.json
             / blocked.json（屏蔽清单，含 .bak 备份）。
 
 7. 合规提示
@@ -207,14 +206,17 @@ class App(tk.Tk):
         self._load_settings_to_ui()
         self._refresh_ffprobe_label()
         self._refresh_source_status()
-        # 屏蔽标记需先于验证结果载入，才能把屏蔽源从验证结果页过滤掉；
-        # 登记簿必须先于验证结果载入，否则 result.json 回填会用空表覆盖历史数据。
+        # 屏蔽标记与登记簿先载入；验证结果页只显示单次检测内容，启动不载入历史结果
         self._all_load_failed = False
         self._all_records_loaded = False
         self._blocked_list: dict[str, dict] = self._load_blocked_state()
         self._blocked_urls: set[str] = self._load_blocked_urls()
         self._load_all_records()
-        self._load_verified_state()
+        self.verified_times = self._load_times_from_result()
+        self.lbl_verify_hint.configure(
+            text="验证结果仅显示本次单次验证的内容；点「排重检测」或「全量检测」开始",
+            foreground=self.c["muted"],
+        )
         self.notebook.select(self.tab_sources)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._queue_job = self.after(120, self._drain_queue)
@@ -797,8 +799,6 @@ class App(tk.Tk):
         self.lbl_verified_count.pack(side="left", padx=10)
         self.btn_verify_export = self._export_button(head, "导出 ▾")
         self.btn_verify_export.pack(side="right")
-        ttk.Button(head, text="重新载入", command=self._reload_verified_from_disk).pack(
-            side="right", padx=(0, 8))
         ttk.Button(head, text="打开输出目录",
                    command=lambda: self._open_dir(self.config_obj.output_dir)).pack(
             side="right", padx=(0, 8))
@@ -1194,7 +1194,6 @@ class App(tk.Tk):
                     self._on_finish(item[1])
                 elif kind == "retest_done":
                     self._rebuild_verified_tree()
-                    self._save_verified_state()
                     self.lbl_verify_hint.configure(
                         text="重测完成，列表已按最新结果刷新", foreground=self.c["ok"]
                     )
@@ -1254,9 +1253,6 @@ class App(tk.Tk):
             self._add_failed(result, filtered=filtered)
 
     # ---------- 验证源管理 ----------
-    def _verified_state_path(self) -> Path:
-        return self.config_obj.config_dir / "verified_data.json"
-
     def _load_times_from_result(self) -> dict:
         """从上次 result.json 取回每个地址首次/最新验证成功时间."""
         times: dict = {}
@@ -1374,6 +1370,7 @@ class App(tk.Tk):
         self._update_verify_count()
 
     def _clear_verified(self, persist: bool = False) -> None:
+        """清空本次验证结果（成功+失败）；单次验证结果不持久化."""
         self.verified.clear()
         self.verified_rows.clear()
         self.tree_verified.delete(*self.tree_verified.get_children())
@@ -1381,8 +1378,6 @@ class App(tk.Tk):
         self.failed_rows.clear()
         self.tree_failed.delete(*self.tree_failed.get_children())
         self._update_verify_count()
-        if persist:
-            self._save_verified_state()
 
     def _set_verified_records(self, records: list[dict], hint: str) -> None:
         # 屏蔽源不恢复到验证结果页
@@ -1391,102 +1386,6 @@ class App(tk.Tk):
         self.verified = [self._normalize_verified(r, from_disk=True) for r in records]
         self._rebuild_verified_tree()
         self.lbl_verify_hint.configure(text=hint, foreground=self.c["ok"])
-
-    def _save_verified_state(self) -> None:
-        """把当前验证数据（含清空后的空列表）持久保存到 config/verified_data.json."""
-        try:
-            self._atomic_write_json(
-                self._verified_state_path(),
-                {
-                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "records": self.verified,
-                },
-            )
-        except OSError:
-            pass
-
-    def _load_verified_state(self) -> None:
-        """启动时优先读本机状态；没有状态文件才回落到上次 result.json."""
-        self.verified_times = self._load_times_from_result()
-        state = self._verified_state_path()
-        result_path = self.config_obj.output_dir / "result.json"
-        if state.is_file():
-            try:
-                # 命令行或外部新跑出的 result.json 比状态文件新时，以最新结果为准
-                if (result_path.is_file()
-                        and result_path.stat().st_mtime > state.stat().st_mtime + 1):
-                    self._reload_verified_from_disk()
-                    return
-                data = json.loads(state.read_text(encoding="utf-8"))
-                records = data.get("records") or []
-                dirty = sum(1 for r in records
-                            if self.group_overrides.apply(
-                                r.get("url") or "", r.get("group"))
-                            != (r.get("group") or ""))
-                self._set_verified_records(
-                    records,
-                    f"已载入本机验证数据（{data.get('updated_at') or '时间未知'}）",
-                )
-                if dirty:
-                    # 一次性迁移：备份原文件后写回清洗后的分组名
-                    self._backup_before_migration(state)
-                    self._save_verified_state()
-                    self.log("info", f"已整理验证数据中 {dirty} 条分组名"
-                                     f"（去掉图标 / 符号），原文件备份为 {state.name}.bak")
-                return
-            except Exception as exc:
-                self.log("warn", f"读取本机验证数据失败，改读上次结果：{exc}")
-        self._reload_verified_from_disk()
-
-    def _reload_verified_from_disk(self, clear_failed: bool = True) -> None:
-        """「重新载入」：从上次运行的 result.json 恢复全部成功源."""
-        path = self.config_obj.output_dir / "result.json"
-        if not path.is_file():
-            self._clear_verified()
-            self.lbl_verify_hint.configure(
-                text="暂无历史结果，运行一次更新后自动填充", foreground=self.c["warn"]
-            )
-            return
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            updated_at = data.get("updated_at") or ""
-            records: list[dict] = []
-            for channel in data.get("channels", []) or []:
-                for source in channel.get("sources", []) or []:
-                    if source.get("ok") is False:
-                        continue
-                    url = source.get("url") or ""
-                    if not url:
-                        continue
-                    records.append({
-                        "name": channel.get("name") or "",
-                        "group": self.group_overrides.apply(url, channel.get("group")),
-                        "logo": channel.get("logo") or "",
-                        "url": url,
-                        "headers": source.get("headers") or {},
-                        "delay_ms": source.get("delay_ms") or 0,
-                        "speed_kbs": source.get("speed_kbs") or 0,
-                        "resolution": source.get("resolution") or "",
-                        "deep_ok": bool(source.get("deep_verified")),
-                        "source": source.get("source") or "",
-                        "first_ok_at": source.get("first_ok_at") or updated_at,
-                        "last_ok_at": source.get("last_ok_at") or updated_at,
-                    })
-            self.verified_times = self._load_times_from_result()
-            if clear_failed:
-                self.failed.clear()
-                self.failed_rows.clear()
-            self._set_verified_records(
-                records, f"已载入上次结果（{updated_at or '时间未知'}）"
-            )
-            self._rebuild_verified_tree()
-            self._save_verified_state()
-            self._sync_all_from_result()
-        except Exception as exc:
-            self.log("warn", f"读取上次验证结果失败：{exc}")
-            self.lbl_verify_hint.configure(
-                text="读取历史结果失败", foreground=self.c["warn"]
-            )
 
     # ---------- 搜索 / 排序 ----------
     # 搜索范围下拉框对应的记录字段；None 表示全部字段
@@ -1697,8 +1596,8 @@ class App(tk.Tk):
         for line in (
             f"当前搜索结果 {len(visible)} 条，全部验证数据 {total} 条"
             f"（成功 {len(self.verified)} / 失败 {len(self.failed)}）。",
-            "清空会同时作用于成功与失败两个列表；成功数据保存到本机。",
-            "如需恢复成功数据，可点「重新载入」从上次运行结果载入。",
+            "清空会同时作用于成功与失败两个列表；本页只显示本次单次验证结果。",
+            "清空后如需再次查看，可重新运行「排重检测」或「全量检测」。",
         ):
             tk.Label(info, text=line, background=panel, foreground=self.c["text_fg"],
                      anchor="w", justify="left",
@@ -1724,7 +1623,6 @@ class App(tk.Tk):
                 self.failed = [r for r in self.failed if id(r) not in remove_ids]
             self.var_verify_search.set("")
             self._rebuild_verified_tree()
-            self._save_verified_state()
             message = f"已清空 {removed} 条验证数据"
             self.lbl_verify_hint.configure(text=message, foreground=self.c["ok"])
             self.log("info", message)
@@ -1879,9 +1777,7 @@ class App(tk.Tk):
         else:
             self.verified = [r for r in self.verified if id(r) not in remove_ids]
         self._rebuild_verified_tree()
-        self._save_verified_state()
-        suffix = "" if failed_tab else "（可点「重新载入」从 result.json 恢复）"
-        message = f"已删除 {len(records)} 条验证数据{suffix}"
+        message = f"已删除 {len(records)} 条验证数据"
         self.lbl_verify_hint.configure(text=message, foreground=self.c["ok"])
         self.log("info", message)
 
@@ -2429,8 +2325,6 @@ class App(tk.Tk):
         ok_before, bad_before = len(self.verified), len(self.failed)
         self.verified = [r for r in self.verified if r.get("url") not in url_set]
         self.failed = [r for r in self.failed if r.get("url") not in url_set]
-        if len(self.verified) != ok_before:
-            self._save_verified_state()
         if len(self.verified) != ok_before or len(self.failed) != bad_before:
             self._rebuild_verified_tree()
         self._save_all_records()
@@ -2459,7 +2353,6 @@ class App(tk.Tk):
             restored_urls = {r.get("url") for r in restored}
             self.failed = [r for r in self.failed if r.get("url") not in restored_urls]
             self.verified.extend(restored)
-            self._save_verified_state()
             self._rebuild_verified_tree()
         self._save_all_records()
         self._rebuild_all_trees()
@@ -3281,7 +3174,6 @@ class App(tk.Tk):
             self._blocked_list.pop(url or "", None)
         self.verified = [r for r in self.verified if r.get("url") not in urls]
         self.failed = [r for r in self.failed if r.get("url") not in urls]
-        self._save_verified_state()
         self._rebuild_verified_tree()
         self._rebuild_all_trees()
         self._save_all_records()
@@ -3543,7 +3435,6 @@ class App(tk.Tk):
                 changed = rewrite_result_groups(
                     self.config_obj, {url: group for url in urls}, self.log)
                 self._save_all_records()
-                self._save_verified_state()
                 self._rebuild_all_trees()
                 self._rebuild_verified_tree()
                 self._refresh_export_after_group_change()
@@ -3809,13 +3700,9 @@ class App(tk.Tk):
         self.lbl_stats.configure(text=text)
         self.lbl_run_state.configure(text="已完成", foreground=self.c["ok"])
         self.lbl_result_state.configure(text=f"{len(self.results)} 条", foreground=self.c["ok"])
-        if getattr(self.engine, "merge_previous", False):
-            # 排重检测 / 选择源检测合并写出：成功页从合并后的 result.json 恢复；
-            # 失败页保留本次运行实时收集到的失败/已过滤源
-            self._reload_verified_from_disk(clear_failed=False)
-        else:
-            self._rebuild_verified_tree()
-            self._save_verified_state()
+        # 验证结果页只显示本次实测的成功/失败源；
+        # 排重检测 / 选择源检测合并写出只影响 output/result 文件，不回填历史结果
+        self._rebuild_verified_tree()
         self._sync_all_from_result()
         self._save_all_records()
         self._rebuild_all_trees()
