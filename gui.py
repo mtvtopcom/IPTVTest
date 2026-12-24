@@ -153,7 +153,8 @@ class App(tk.Tk):
         super().__init__()
         self.title(f"IPTV直播源测试 v{APP_VERSION}")
         self.geometry("1120x840")
-        self.minsize(1000, 720)
+        self.minsize(960, 620)
+        self.resizable(True, True)
         self.config_obj = Config()
         # 手动「更改分组」的持久映射：解析/登记/验证结果/输出都以它为准
         self.group_overrides = GroupOverrides(self.config_obj.group_overrides_path)
@@ -291,12 +292,17 @@ class App(tk.Tk):
     def _force_light_appearance(widget) -> None:
         """把 macOS 上的 Tk 窗口锁定为浅色 Aqua 外观.
 
-        Tk 9 的 ::tk::unsupported::MacWindowStyle 支持逐窗口 appearance，
-        传 aqua 后原生 ttk/菜单栏也按白天主题绘制；旧版 Tk 或别的平台
-        会抛 TclError，此时由显式色板与 Info.plist 兜底。
+        Tk 9 提供正式的 wm attributes -appearance，优先使用，避免旧版
+        ::tk::unsupported::MacWindowStyle 在窗口未映射时改动原生窗口样式；
+        老 Tk 回落到 MacWindowStyle，再失败则由显式色板与 Info.plist 兜底。
         """
         try:
             widget.update_idletasks()
+            widget.wm_attributes("-appearance", "aqua")
+            return
+        except (tk.TclError, AttributeError, ValueError):
+            pass
+        try:
             widget.tk.call("::tk::unsupported::MacWindowStyle", "appearance",
                            str(widget), "aqua")
         except (tk.TclError, AttributeError, ValueError):
@@ -476,17 +482,23 @@ class App(tk.Tk):
             pass
 
     def _fit_window(self) -> None:
-        """按内容实际需要的尺寸开窗，避免底部按钮被压缩到只剩灰块."""
+        """按内容需求开窗，但留出菜单栏 / Dock / 标题栏空间，保证窗口可拖动与缩放."""
         self.update_idletasks()
         need_w = max(self.winfo_reqwidth() + 28, 1120)
         need_h = max(self.winfo_reqheight() + 28, 800)
-        screen_w = max(940, self.winfo_screenwidth() - 80)
-        screen_h = max(680, self.winfo_screenheight() - 100)
-        width = min(need_w, screen_w)
-        height = min(need_h, screen_h)
-        self.geometry(f"{width}x{height}+80+60")
-        # 最小尺寸同样按内容需求设定，用户再怎么缩小也不会把按钮挤没
-        self.minsize(width, height)
+        # macOS 需额外预留菜单栏、Dock 与标题栏高度；若窗口（含 minsize）
+        # 超出可用工作区，窗口会被系统卡在边缘无法拖动
+        avail_w = max(960, self.winfo_screenwidth() - 160)
+        avail_h = max(620, self.winfo_screenheight() - 180)
+        width = min(need_w, avail_w)
+        height = min(need_h, avail_h)
+        x = max(40, (self.winfo_screenwidth() - width) // 2)
+        y = 60
+        self.geometry(f"{width}x{height}+{x}+{y}")
+        # minsize 必须严格小于可用工作区，否则 macOS 会将窗口锁死无法移动
+        self.minsize(min(960, width), min(620, height))
+        self.resizable(True, True)
+        self._force_light_appearance(self)
 
     def _build_tabs(self) -> None:
         self.notebook = ttk.Notebook(self, padding=(10, 6))

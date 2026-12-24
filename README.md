@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.11](https://img.shields.io/badge/Release-v1.1.11-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.12](https://img.shields.io/badge/Release-v1.1.12-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -81,7 +81,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.11.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.12.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -118,6 +118,10 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-24（v1.1.12）
+- **修复启动后窗口无法拖动 / 缩放**：此前 `_fit_window()` 把窗口最小尺寸锁死为当前尺寸（如 1312×950），加上标题栏后超出 macOS 菜单栏与 Dock 之间的可用工作区，窗口被系统约束在顶部边缘，表现为拖不动。现改为预留菜单栏 / Dock / 标题栏空间（宽 -160、高 -180），最小尺寸固定为不超过工作区的 960×620，允许自由拖动与缩放
+- **外观调用改用正式接口**：以 Tk 9 的 `wm attributes -appearance aqua` 替代旧版 `::tk::unsupported::MacWindowStyle appearance`，避免未映射窗口的原生样式被意外改动；老 Tk 自动回落，白天配色不变
 
 ### 2026-12-24（v1.1.11）
 - **验证结果页只显示单次验证内容**：不再于启动时自动载入 `verified_data.json` 或 `result.json` 的历史成功源，进入软件时成功 / 失败两页均为空，只有点击「排重检测 / 全量检测」后才显示本次实测结果；重启或下次检测自动清空
