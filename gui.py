@@ -107,7 +107,8 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
      导出弹窗与 result.m3u / txt / json，且之后的重测 / 全量检测不会把
      手动分组改回去。
    · 顶部「分组名称管理」：集中管理全部分组名，提供「新建分组」「合并分组」
-     「关键字替换」三个功能。搜索分组名后默认全选命中分组，可逐条取消；
+     「关键字替换」三个功能。搜索分组名后默认全选命中分组，单击任意行勾选 /
+     取消且支持多选（「选」表头全选 / 清空当前结果）；
      列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可正 / 倒序排列。
      新建的分组存入持久目录（含空分组，重启仍在，并可在「更改分组」里选用）；
      合并 = 把勾选分组的全部源统一改为目标分组名；关键字替换 = 对勾选分组名
@@ -3385,7 +3386,8 @@ class App(tk.Tk):
         ttk.Button(search_bar, text="清空搜索",
                    command=lambda: var_search.set("")).pack(side="right")
         ttk.Label(dialog,
-                  text="搜索后默认全选命中分组，可逐条取消；「选」表头可全选 / 清空当前结果",
+                  text="搜索后默认全选命中分组，单击任意行勾选 / 取消（支持多选）；"
+                       "「选」表头可全选 / 清空当前结果",
                   foreground=self.c["muted"]).pack(fill="x", padx=16)
 
         body = ttk.Frame(dialog, padding=(16, 8))
@@ -3407,7 +3409,8 @@ class App(tk.Tk):
         vsb.grid(row=0, column=1, sticky="ns")
         tree.tag_configure("empty", foreground=self.c["muted"])
 
-        st = {"sort_col": "count", "sort_rev": True, "visible": [], "job": None}
+        st = {"sort_col": "count", "sort_rev": True, "visible": [], "job": None,
+              "picked": set(), "syncing": False, "anchor": ""}
         stats_box: dict[str, dict[str, int]] = {}
 
         def _update_headings() -> None:
@@ -3428,16 +3431,24 @@ class App(tk.Tk):
             return ordered[::-1] if st["sort_rev"] else ordered
 
         def _sync_checks() -> None:
-            selected = set(tree.selection())
+            """以 picked 为唯一勾选来源，同步 ☑/☐、原生多选高亮与统计文案."""
+            picked = {g for g in st["picked"] if g in st["visible"]}
+            st["picked"] = picked
             for iid in tree.get_children():
-                mark = "☑" if iid in selected else "☐"
+                mark = "☑" if iid in picked else "☐"
                 if tree.set(iid, "sel") != mark:
                     tree.set(iid, "sel", mark)
-            picked = len([i for i in selected if i in st["visible"]])
-            lbl_sel.configure(text=f"已选 {picked} 个分组 · 命中 {len(st['visible'])} 个"
+            st["syncing"] = True
+            try:
+                want = tuple(g for g in st["visible"] if g in picked)
+                if tree.selection() != want:
+                    tree.selection_set(want)
+            finally:
+                st["syncing"] = False
+            lbl_sel.configure(text=f"已选 {len(picked)} 个分组 · 命中 {len(st['visible'])} 个"
                                    f" · 共 {len(stats_box)} 个分组")
             for label in sel_labels:
-                label.configure(text=f"当前勾选 {picked} 个分组")
+                label.configure(text=f"当前勾选 {len(picked)} 个分组")
 
         def _refresh(reset_picks: bool = False) -> None:
             st["job"] = None
@@ -3457,10 +3468,9 @@ class App(tk.Tk):
                     tags=("empty",) if item["total"] == 0 else (),
                 )
             if reset_picks:
-                tree.selection_set(st["visible"])
+                st["picked"] = set(st["visible"])
             else:
-                valid = [i for i in tree.selection() if i in st["visible"]]
-                tree.selection_set(valid)
+                st["picked"] = {g for g in st["picked"] if g in st["visible"]}
             _update_headings()
             _sync_checks()
             combo.configure(values=list(stats_box))
@@ -3476,11 +3486,48 @@ class App(tk.Tk):
         def _toggle_all() -> None:
             if not st["visible"]:
                 return
-            if len(tree.selection()) >= len(st["visible"]):
-                tree.selection_remove(tree.selection())
+            if len(st["picked"]) >= len(st["visible"]):
+                st["picked"] = set()
             else:
-                tree.selection_set(st["visible"])
+                st["picked"] = set(st["visible"])
             _sync_checks()
+
+        def _toggle_row(group: str) -> None:
+            if group not in st["visible"]:
+                return
+            if group in st["picked"]:
+                st["picked"].discard(group)
+            else:
+                st["picked"].add(group)
+            st["anchor"] = group
+            _sync_checks()
+
+        def _on_row_click(event: tk.Event) -> str | None:
+            """单击行直接切换勾选，不清除其他已勾选分组（支持多选）."""
+            group = tree.identify_row(event.y)
+            if not group:
+                return None
+            _toggle_row(group)
+            return "break"
+
+        def _on_space(_event: tk.Event) -> str:
+            group = tree.focus() or st["anchor"]
+            if group:
+                _toggle_row(group)
+            return "break"
+
+        def _on_arrow(event: tk.Event) -> str:
+            """方向键只移动焦点，不改动已勾选的多选集合."""
+            rows = st["visible"]
+            if not rows:
+                return "break"
+            cur = tree.focus() or st["anchor"]
+            step = 1 if event.keysym == "Down" else -1
+            idx = rows.index(cur) if cur in rows else (0 if step > 0 else len(rows) - 1)
+            nxt = rows[min(len(rows) - 1, max(0, idx + step))]
+            tree.focus(nxt)
+            st["anchor"] = nxt
+            return "break"
 
         def _on_search(*_args) -> None:
             if st["job"]:
@@ -3490,7 +3537,12 @@ class App(tk.Tk):
                     pass
             st["job"] = self.after(160, lambda: _refresh(reset_picks=True))
 
-        tree.bind("<<TreeviewSelect>>", lambda _e: _sync_checks())
+        tree.bind("<Button-1>", _on_row_click)
+        tree.bind("<space>", _on_space)
+        tree.bind("<Up>", _on_arrow)
+        tree.bind("<Down>", _on_arrow)
+        tree.bind("<<TreeviewSelect>>",
+                  lambda _e: None if st["syncing"] else _sync_checks())
         var_search.trace_add("write", _on_search)
 
         sel_bar = ttk.Frame(dialog, padding=(16, 2))
@@ -3601,7 +3653,7 @@ class App(tk.Tk):
                 state.configure(text="请填写或选择目标分组名",
                                 foreground=self.c["warn"])
                 return
-            picked = [g for g in st["visible"] if g in tree.selection()]
+            picked = [g for g in st["visible"] if g in st["picked"]]
             if not picked:
                 state.configure(text="请先勾选要合并的分组",
                                 foreground=self.c["warn"])
@@ -3618,7 +3670,7 @@ class App(tk.Tk):
                                 foreground=self.c["warn"])
                 return
             repl = var_repl.get()
-            picked = [g for g in st["visible"] if g in tree.selection()]
+            picked = [g for g in st["visible"] if g in st["picked"]]
             if not picked:
                 state.configure(text="请先勾选要替换的分组",
                                 foreground=self.c["warn"])
