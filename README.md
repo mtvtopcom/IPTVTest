@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.9](https://img.shields.io/badge/Release-v1.1.9-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.10](https://img.shields.io/badge/Release-v1.1.10-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -23,7 +23,7 @@
 
 ![选择源检测](docs/screenshots/06-select-sources.png)
 
-**验证结果**：搜索、全列排序、批量重测、按结果导出
+**验证结果**：「验证成功 / 验证失败」两个子页，搜索、排序、批量重测在两页间流转，成功页按结果导出
 
 ![验证结果页](docs/screenshots/03-verify-results.png)
 
@@ -56,7 +56,7 @@
   - **全量检测**：把检测范围内所有地址重新完整检测一遍（带二次确认）
   - **结果合并**：只检测选中源时，结果文件合并保留未选中源的上次成功结果，不会丢频道
   - **不可用分析**：按大分类（HTTP 错误 / 连接超时 / 连接失败 / 格式内容无效 / 规则过滤 / 深度校验失败…）实时统计失败构成
-- **验证结果**：本次运行验证成功的源，支持按字段搜索（频道/分组/地址/分辨率/深度校验/来源）、全列正倒序、全选 / 播放 / 复制 / 批量重测 / 删除、按搜索结果导出 M3U / TXT / CSV
+- **验证结果**：分「验证成功」「验证失败」两个子页 —— 成功页为本次运行可用源或本机保存的验证数据（重启保留），失败页为本次运行的失败 / 已过滤源与失败原因（仅内存，重启或下次检测清空）；两页共用搜索（增加「状态 / 失败原因」范围）与表头排序，支持全选 / 播放 / 复制 / 批量重测 / 删除，重测在两页间自动流转；「清空所有验证数据」一次清空双列表，成功页按搜索结果导出 M3U / TXT
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败 / 屏蔽数据源」三个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空；成功 / 失败页可把源「屏蔽」到第三页（不再导出 / 不显示），屏蔽页可解除屏蔽或真删除
   - **分组名统一**：解析时去掉 emoji 图标与标点，只保留文字 / 数字 / 字母（`☘️浙江频道`→`浙江频道`、`🌊港·澳·台`→`港澳台`、`VOD Movies (EN)`→`VOD Movies EN`）；同名分组自动合并。历史数据在启动时迁移一次，写回前自动备份 `.bak`，页面分组列与导出文件同步生效
   - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
@@ -81,7 +81,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.9.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.10.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -118,6 +118,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-24（v1.1.10）
+- **验证结果页改为「验证成功 / 验证失败」两个子页**：参考所有数据源管理页的 Notebook 双子页结构；「验证成功」沿用原有持久化成功数据（含首次 / 最新验证成功时间），「验证失败」显示本次运行的失败 / 已过滤源及状态、失败原因、最近验证时间，仅在内存中保留，重启或下次检测后清空
+- **搜索与排序双页联动**：搜索范围新增「状态」「失败原因」，搜索词对两个子页同时生效；两页各自独立表头排序并保留勾选，顶部与搜索模块显示双页合计命中数
+- **操作与重测流转**：全选 / 勾选、播放、复制、重测、删除按当前子页生效；失败页重测成功自动移入「验证成功」，成功页重测失败移入「验证失败」；「清空所有验证数据」一次清空双列表；「导出 ▾」仅在「验证成功」页可用（M3U / TXT）
+- 右键菜单按实际点击的子页定位，避免非当前子页右键误操作；屏蔽源同步从成功 / 失败两页清理；帮助文本、界面截图（03-verify-results.png）与版本号同步
 
 ### 2026-12-23（v1.1.9）
 - **修复屏蔽数据源重启后丢失**：屏蔽标记此前只写在 `config/all_entries.json` 这一份大文件里，且采用直接覆盖写；一旦文件读取失败或写入被中断，启动时会用不完整（甚至空）的登记簿写回，导致屏蔽标记与历史记录被静默清空。现新增独立屏蔽清单 `config/blocked.json`，保存屏蔽地址、屏蔽时间与验证结果快照，并在启动时与登记簿双向合并自愈（任一侧丢失都能恢复），已有屏蔽数据自动兼容保留

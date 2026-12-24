@@ -74,22 +74,22 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 某次没解析出任何频道时会跳过写入，保留上一版 result 文件，避免被空结果覆盖。
 
 3. 验证结果
-   · 只显示验证成功的源：本次运行的实时结果，或本机保存的验证数据（重启后自动载入）。
-   · 「打开输出目录」可直达 result 文件所在位置；「重新载入」从上次 result.json 恢复。
-   · 搜索：范围可选「全部 / 频道 / 分组 / 地址 / 分辨率 / 深度校验 / 来源」，
-     关键词支持空格分隔多条件（同时满足）；「清空搜索」恢复全部。
-     导出只基于当前搜索结果，选中行时只导出所选。
-   · 点击表头（频道、分组、地址、延迟、速率、分辨率、深度校验、来源、两个时间列）
-     可在正向 / 倒序之间切换；分辨率按宽×高数值大小排序（如 1920x1080 > 720x540）。
-     列表可横向拖动，鼠标悬停单元格可看完整内容。
-   · 列表上方按钮：全选（再点取消全选）、播放、复制、重测、删除；行首「选」列
-     可勾选（点「选」表头同样全选/取消）；勾选即选中，按住 Cmd 也可多选。
-     播放只支持单条源（选中多条时播放按钮置灰）；重测/删除/复制支持多条。
-   · 右键菜单：播放（系统默认播放器）、复制地址、重测（失效自动移除）、删除。
-   · 新增「首次验证成功」「最新验证成功」两列，跨多次运行保留。
-   · 「清空所有验证数据」需二次确认：可只清空当前搜索结果，也可清空全部；
-     清空后会持久保存，重启不会自动恢复，需要时点「重新载入」恢复。
-   · 双击行复制地址；「导出 ▾」支持 M3U / TXT，格式与输出目录里的 result 文件一致。
+   · 分「验证成功」「验证失败」两个子页（参考所有数据源管理页）：
+     「验证成功」显示本次运行可用源或本机保存的验证数据（重启后自动载入），
+     含「首次验证成功」「最新验证成功」两列；「验证失败」显示本次运行的
+     失败 / 已过滤源及失败原因，仅在内存中保留，重启或下次检测后清空。
+   · 「打开输出目录」可直达 result 文件所在位置；「重新载入」从上次 result.json
+     恢复成功列表（同时清空失败列表）。
+   · 搜索与排序对两个子页同时生效：范围可选「全部 / 频道 / 分组 / 地址 /
+     分辨率 / 深度校验 / 来源 / 状态 / 失败原因」，关键词支持空格分隔多条件；
+     点击表头可在正 / 倒序间切换，分辨率按宽×高数值排序。
+   · 列表上方按钮与右键菜单（播放 / 复制 / 重测 / 删除、全选、行首勾选列）
+     均按当前子页生效；失败页重测成功会自动移入「验证成功」，成功页重测失败
+     则移入「验证失败」；播放只支持单条源，复制 / 重测 / 删除支持多条。
+   · 「清空所有验证数据」需二次确认，一次清空成功 + 失败两个列表；
+     成功数据会持久保存，重启不会自动恢复，需要时点「重新载入」恢复。
+   · 双击行复制地址；「导出 ▾」仅在「验证成功」页可用，支持 M3U / TXT，
+     格式与输出目录里的 result 文件一致。
 
 4. 所有数据源管理
    · 汇总安装软件以来导入过的全部数据（按 URL 归并，同一地址只保存一条，
@@ -163,9 +163,14 @@ class App(tk.Tk):
         self.results: list = []
         self.verified: list[dict] = []
         self.verified_rows: dict[str, dict] = {}
+        # 验证失败 / 已过滤：仅本次运行，存在内存里，重启或下次检测后清空
+        self.failed: list[dict] = []
+        self.failed_rows: dict[str, dict] = {}
         self.verified_times: dict[str, dict] = {}
         self.verify_sort_col: str | None = None
         self.verify_sort_reverse = False
+        self.failed_sort_col: str | None = None
+        self.failed_sort_reverse = False
         self._search_job = None
         self._queue_job = None
         self._schedule_job = None
@@ -790,7 +795,8 @@ class App(tk.Tk):
         ttk.Label(head, text="验证结果", style="Module.TLabel").pack(side="left")
         self.lbl_verified_count = ttk.Label(head, text="0 条", foreground=self.c["ok"])
         self.lbl_verified_count.pack(side="left", padx=10)
-        self._export_button(head, "导出 ▾").pack(side="right")
+        self.btn_verify_export = self._export_button(head, "导出 ▾")
+        self.btn_verify_export.pack(side="right")
         ttk.Button(head, text="重新载入", command=self._reload_verified_from_disk).pack(
             side="right", padx=(0, 8))
         ttk.Button(head, text="打开输出目录",
@@ -812,7 +818,8 @@ class App(tk.Tk):
         ttk.Label(search_body, text="范围").pack(side="left", padx=(0, 6))
         field_box = ttk.Combobox(
             search_body, textvariable=self.var_verify_field, width=9,
-            values=("全部", "频道", "分组", "地址", "分辨率", "深度校验", "来源"),
+            values=("全部", "频道", "分组", "地址", "分辨率", "深度校验", "来源",
+                    "状态", "失败原因"),
             state="readonly",
         )
         field_box.pack(side="left")
@@ -854,14 +861,13 @@ class App(tk.Tk):
         self.lbl_selected_state = ttk.Label(bar, text="未选中", foreground=self.c["ok"])
         self.lbl_selected_state.pack(side="right")
 
-        table = ttk.Labelframe(outer, padding=4)
-        table.pack(fill="both", expand=True)
-        inner = ttk.Frame(table, width=980, height=400)
-        inner.pack(fill="both", expand=True)
-        inner.grid_propagate(False)
-        inner.pack_propagate(False)
-        columns = ("sel", "name", "group", "url", "delay", "speed", "res", "deep",
-                   "source", "first_at", "last_at")
+        # 两个子页：验证成功（持久）/ 验证失败（仅本次运行，不持久化）
+        self.verify_sub = ttk.Notebook(outer)
+        self.verify_sub.pack(fill="both", expand=True)
+        self.verify_ok_tab = ttk.Frame(self.verify_sub)
+        self.verify_bad_tab = ttk.Frame(self.verify_sub)
+        self.verify_sub.add(self.verify_ok_tab, text="  验证成功  ")
+        self.verify_sub.add(self.verify_bad_tab, text="  验证失败  ")
         self._verify_headings = {
             "sel": ("选", 44), "name": ("频道", 160), "group": ("分组", 120),
             "url": ("地址", 520),
@@ -869,46 +875,71 @@ class App(tk.Tk):
             "res": ("分辨率", 110), "deep": ("深度校验", 100), "source": ("来源", 220),
             "first_at": ("首次验证成功", 175), "last_at": ("最新验证成功", 175),
         }
-        self.tree_verified = ttk.Treeview(inner, columns=columns, show="headings", height=16)
-        for col, (title, width) in self._verify_headings.items():
-            # 固定列宽（stretch=False）才会产生真实横向范围，滚动条才能拖动
-            anchor = "center" if col == "sel" else "w"
-            self.tree_verified.column(col, width=width, minwidth=width,
-                                      anchor=anchor, stretch=False)
-            if col == "sel":
-                # 点「选」表头 = 全选/取消全选
-                self.tree_verified.heading(col, text=title,
-                                           command=self._toggle_select_all_verified)
-            else:
-                self.tree_verified.heading(
-                    col, text=title, command=lambda c=col: self._sort_verified(c)
-                )
-        vsb = ttk.Scrollbar(inner, orient="vertical", command=self.tree_verified.yview)
-        hsb = self._h_scrollbar(inner, self.tree_verified.xview)
-        self.tree_verified.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.tree_verified.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        hsb.grid(row=1, column=0, sticky="ew")
-        inner.rowconfigure(0, weight=1)
-        inner.columnconfigure(0, weight=1)
-        self.tree_verified.tag_configure("ok", foreground=self.c["ok"])
-        self.tree_verified.bind("<Double-1>", self._copy_verified_url)
-        # 点击行首「选」列切换勾选；勾选状态 = 行选中状态
-        self.tree_verified.bind("<Button-1>", self._on_verify_click, add="+")
-        self.tree_verified.bind("<<TreeviewSelect>>",
-                                self._on_verify_selection_changed, add="+")
-        # macOS 右键是 Button-2，其它平台是 Button-3；两个都绑
-        self.tree_verified.bind("<Button-2>", self._show_verified_menu)
-        self.tree_verified.bind("<Button-3>", self._show_verified_menu)
-        self._bind_tree_tooltip(self.tree_verified)
+        self._failed_headings = {
+            "sel": ("选", 44), "name": ("频道", 160), "group": ("分组", 120),
+            "url": ("地址", 520), "status": ("状态", 90),
+            "reason": ("失败原因", 300), "source": ("来源", 220),
+            "last_at": ("最近验证时间", 175),
+        }
+        self.tree_verified = self._build_verify_tree(
+            self.verify_ok_tab, self._verify_headings)
+        self.tree_failed = self._build_verify_tree(
+            self.verify_bad_tab, self._failed_headings)
+        self.verify_sub.bind(
+            "<<NotebookTabChanged>>", lambda _e: self._on_verify_sub_changed())
+        self._rebuild_verified_tree()
 
         footer = ttk.Frame(outer, padding=(0, 8, 0, 0))
         footer.pack(fill="x")
         self.lbl_verify_hint = ttk.Label(
-            footer, text="导出按当前搜索结果；点击表头可正/倒序排序",
+            footer, text="失败列表仅显示本次运行结果；导出按当前搜索结果",
             foreground=self.c["ok"],
         )
         self.lbl_verify_hint.pack(side="left")
+
+    def _build_verify_tree(self, parent, headings: dict) -> ttk.Treeview:
+        """构建验证成功/失败共用的表格骨架（固定列宽 + 横向滚动 + 表头排序）."""
+        frame = ttk.Frame(parent, padding=4)
+        frame.pack(fill="both", expand=True)
+        inner = ttk.Frame(frame, width=980, height=400)
+        inner.pack(fill="both", expand=True)
+        inner.grid_propagate(False)
+        inner.pack_propagate(False)
+        tree = ttk.Treeview(inner, columns=tuple(headings), show="headings", height=16)
+        for col, (title, width) in headings.items():
+            # 固定列宽（stretch=False）才会产生真实横向范围，滚动条才能拖动
+            anchor = "center" if col == "sel" else "w"
+            tree.column(col, width=width, minwidth=width,
+                        anchor=anchor, stretch=False)
+            if col == "sel":
+                # 点「选」表头 = 全选/取消全选
+                tree.heading(col, text=title,
+                             command=lambda t=tree: self._toggle_select_all_verified(t))
+            else:
+                tree.heading(
+                    col, text=title,
+                    command=lambda c=col, t=tree: self._sort_verified(c, t),
+                )
+        vsb = ttk.Scrollbar(inner, orient="vertical", command=tree.yview)
+        hsb = self._h_scrollbar(inner, tree.xview)
+        tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        inner.rowconfigure(0, weight=1)
+        inner.columnconfigure(0, weight=1)
+        tree.tag_configure("ok", foreground=self.c["ok"])
+        tree.tag_configure("bad", foreground=self.c["warn"])
+        tree.bind("<Double-1>", self._copy_verified_url)
+        # 点击行首「选」列切换勾选；勾选状态 = 行选中状态
+        tree.bind("<Button-1>", lambda e, t=tree: self._on_verify_click(e, t), add="+")
+        tree.bind("<<TreeviewSelect>>",
+                  lambda _e, t=tree: self._on_verify_selection_changed(t), add="+")
+        # macOS 右键是 Button-2，其它平台是 Button-3；两个都绑
+        tree.bind("<Button-2>", self._show_verified_menu)
+        tree.bind("<Button-3>", self._show_verified_menu)
+        self._bind_tree_tooltip(tree)
+        return tree
 
     # ---------- 设置页 ----------
     def _module(self, parent, title: str, status: str = ""):
@@ -1219,6 +1250,8 @@ class App(tk.Tk):
                 "deep_ok": result.deep_ok,
                 "source": entry.source,
             })
+        else:
+            self._add_failed(result, filtered=filtered)
 
     # ---------- 验证源管理 ----------
     def _verified_state_path(self) -> Path:
@@ -1275,11 +1308,31 @@ class App(tk.Tk):
             record.get("last_ok_at") or "-",
         )
 
-    def _insert_verified_row(self, record: dict) -> str:
-        iid = self.tree_verified.insert(
+    def _insert_verified_row(self, record: dict, tree=None, rows=None) -> str:
+        tree = tree or self.tree_verified
+        rows = rows if rows is not None else self.verified_rows
+        iid = tree.insert(
             "", "end", values=("☐",) + self._verified_values(record), tags=("ok",)
         )
-        self.verified_rows[iid] = record
+        rows[iid] = record
+        return iid
+
+    def _failed_values(self, record: dict) -> tuple:
+        return (
+            record.get("name") or "-",
+            group_label(record.get("group")),
+            record.get("url") or "-",
+            record.get("status") or "失败",
+            record.get("reason") or "-",
+            record.get("source") or "-",
+            record.get("last_at") or "-",
+        )
+
+    def _insert_failed_row(self, record: dict) -> str:
+        iid = self.tree_failed.insert(
+            "", "end", values=("☐",) + self._failed_values(record), tags=("bad",)
+        )
+        self.failed_rows[iid] = record
         return iid
 
     def _add_verified(self, record: dict) -> None:
@@ -1294,13 +1347,40 @@ class App(tk.Tk):
         self.verified.append(rec)
         if self._verify_matches(rec, self._verify_terms()):
             self._insert_verified_row(rec)
-        self._update_verify_count(len(self.tree_verified.get_children()))
+        self._update_verify_count()
+
+    def _add_failed(self, result, filtered: bool = False) -> None:
+        """运行中实时新增一条失败/已过滤源（仅本次运行，不持久化）."""
+        url = result.entry.url
+        if not url or url in (getattr(self, "_blocked_urls", None) or set()):
+            return
+        rec = {
+            "name": result.entry.name or "",
+            "group": self.group_overrides.apply(url, result.entry.group),
+            "url": url,
+            "source": result.entry.source or "",
+            "headers": dict(result.entry.headers or {}),
+            "delay_ms": result.delay_ms,
+            "speed_kbs": result.speed_kbs,
+            "resolution": result.resolution or "",
+            "deep_ok": bool(result.deep_ok),
+            "status": "已过滤" if filtered else "失败",
+            "reason": result.note or result.reason or "-",
+            "last_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        self.failed.append(rec)
+        if self._verify_matches(rec, self._verify_terms()):
+            self._insert_failed_row(rec)
+        self._update_verify_count()
 
     def _clear_verified(self, persist: bool = False) -> None:
         self.verified.clear()
         self.verified_rows.clear()
         self.tree_verified.delete(*self.tree_verified.get_children())
-        self._update_verify_count(0)
+        self.failed.clear()
+        self.failed_rows.clear()
+        self.tree_failed.delete(*self.tree_failed.get_children())
+        self._update_verify_count()
         if persist:
             self._save_verified_state()
 
@@ -1358,7 +1438,7 @@ class App(tk.Tk):
                 self.log("warn", f"读取本机验证数据失败，改读上次结果：{exc}")
         self._reload_verified_from_disk()
 
-    def _reload_verified_from_disk(self) -> None:
+    def _reload_verified_from_disk(self, clear_failed: bool = True) -> None:
         """「重新载入」：从上次运行的 result.json 恢复全部成功源."""
         path = self.config_obj.output_dir / "result.json"
         if not path.is_file():
@@ -1393,9 +1473,13 @@ class App(tk.Tk):
                         "last_ok_at": source.get("last_ok_at") or updated_at,
                     })
             self.verified_times = self._load_times_from_result()
+            if clear_failed:
+                self.failed.clear()
+                self.failed_rows.clear()
             self._set_verified_records(
                 records, f"已载入上次结果（{updated_at or '时间未知'}）"
             )
+            self._rebuild_verified_tree()
             self._save_verified_state()
             self._sync_all_from_result()
         except Exception as exc:
@@ -1414,7 +1498,12 @@ class App(tk.Tk):
         "分辨率": ("resolution",),
         "深度校验": ("deep",),
         "来源": ("source",),
+        "状态": ("status",),
+        "失败原因": ("reason",),
     }
+    VERIFY_ALL_FIELDS = (
+        "name", "group", "url", "resolution", "deep", "source", "status", "reason"
+    )
 
     def _verify_field(self) -> str:
         getter = getattr(self, "var_verify_field", None)
@@ -1426,9 +1515,7 @@ class App(tk.Tk):
     def _verify_matches(self, record: dict, terms: list[str]) -> bool:
         if not terms:
             return True
-        keys = self.VERIFY_FIELD_KEYS.get(self._verify_field()) or (
-            "name", "group", "url", "resolution", "deep", "source"
-        )
+        keys = self.VERIFY_FIELD_KEYS.get(self._verify_field()) or self.VERIFY_ALL_FIELDS
         values = []
         for key in keys:
             if key == "deep":
@@ -1473,23 +1560,75 @@ class App(tk.Tk):
             return str(record.get("last_ok_at") or "")
         return str(record.get(col) or "").casefold()
 
-    def _sort_verified(self, col: str) -> None:
-        if self.verify_sort_col == col:
-            self.verify_sort_reverse = not self.verify_sort_reverse
+    def _failed_sort_value(self, record: dict, col: str):
+        if col == "last_at":
+            return str(record.get("last_at") or "")
+        return str(record.get(col) or "").casefold()
+
+    def _active_verify_index(self) -> int:
+        if not hasattr(self, "verify_sub"):
+            return 0
+        try:
+            return self.verify_sub.index(self.verify_sub.select())
+        except (tk.TclError, ValueError):
+            return 0
+
+    def _active_verify_tree(self) -> ttk.Treeview:
+        return self.tree_failed if self._active_verify_index() == 1 else self.tree_verified
+
+    def _on_verify_sub_changed(self) -> None:
+        """切换成功 / 失败子页时同步按钮栏状态与导出可用性."""
+        failed = self._active_verify_index() == 1
+        if getattr(self, "btn_verify_export", None):
+            self.btn_verify_export.configure(state="disabled" if failed else "normal")
+        self._on_verify_selection_changed(self._active_verify_tree())
+
+    def _sort_verified(self, col: str, tree=None) -> None:
+        tree = tree or self.tree_verified
+        failed = tree is getattr(self, "tree_failed", None)
+        col_var = "failed_sort_col" if failed else "verify_sort_col"
+        rev_var = "failed_sort_reverse" if failed else "verify_sort_reverse"
+        if getattr(self, col_var) == col:
+            setattr(self, rev_var, not getattr(self, rev_var))
         else:
-            self.verify_sort_col = col
-            self.verify_sort_reverse = False
+            setattr(self, col_var, col)
+            setattr(self, rev_var, False)
         self._rebuild_verified_tree()
 
-    def _update_heading_arrows(self) -> None:
-        for col, (title, _width) in self._verify_headings.items():
-            arrow = ""
-            if col == self.verify_sort_col:
-                arrow = " ▼" if self.verify_sort_reverse else " ▲"
-            self.tree_verified.heading(col, text=title + arrow)
+    def _update_heading_arrows(self, tree=None) -> None:
+        tree = tree or self.tree_verified
+        failed = tree is getattr(self, "tree_failed", None)
+        headings = self._failed_headings if failed else self._verify_headings
+        sort_col = self.failed_sort_col if failed else self.verify_sort_col
+        reverse = self.failed_sort_reverse if failed else self.verify_sort_reverse
+        for col, (title, _width) in headings.items():
+            arrow = " ▼" if (col == sort_col and reverse) else (
+                " ▲" if col == sort_col else "")
+            tree.heading(col, text=title + arrow)
+
+    def _rebuild_one_verify_tree(self, tree: ttk.Treeview, rows: dict,
+                                 records: list[dict], sort_col: str | None,
+                                 reverse: bool, value_fn) -> int:
+        if sort_col:
+            try:
+                records.sort(key=lambda r: value_fn(r, sort_col), reverse=reverse)
+            except (TypeError, ValueError):
+                pass
+        selected_urls = {
+            rows[i].get("url") for i in tree.selection() if i in rows
+        }
+        tree.delete(*tree.get_children())
+        rows.clear()
+        for record in records:
+            iid = self._insert_verified_row(record, tree=tree, rows=rows) if (
+                tree is self.tree_verified) else self._insert_failed_row(record)
+            if record.get("url") in selected_urls:
+                tree.selection_add(iid)
+        self._update_heading_arrows(tree)
+        return len(records)
 
     def _rebuild_verified_tree(self) -> None:
-        """按当前搜索词重建表格，并应用排序；导出始终以这批可见行为准."""
+        """按当前搜索词重建两个子页，并各自应用排序；保留各自勾选."""
         if self._search_job:
             try:
                 self.after_cancel(self._search_job)
@@ -1497,31 +1636,27 @@ class App(tk.Tk):
                 pass
         self._search_job = None
         terms = self._verify_terms()
-        records = [r for r in self.verified if self._verify_matches(r, terms)]
-        if self.verify_sort_col:
-            try:
-                records.sort(
-                    key=lambda r: self._verified_sort_value(r, self.verify_sort_col),
-                    reverse=self.verify_sort_reverse,
-                )
-            except (TypeError, ValueError):
-                pass
-        selected_urls = {
-            self.verified_rows[i].get("url")
-            for i in self.tree_verified.selection() if i in self.verified_rows
-        }
-        self.tree_verified.delete(*self.tree_verified.get_children())
-        self.verified_rows.clear()
-        for record in records:
-            iid = self._insert_verified_row(record)
-            if record.get("url") in selected_urls:
-                self.tree_verified.selection_add(iid)
-        self._update_heading_arrows()
-        self._update_verify_count(len(records))
-        self._on_verify_selection_changed()
+        ok_recs = [r for r in self.verified if self._verify_matches(r, terms)]
+        bad_recs = [r for r in self.failed if self._verify_matches(r, terms)]
+        self._rebuild_one_verify_tree(
+            self.tree_verified, self.verified_rows, ok_recs,
+            self.verify_sort_col, self.verify_sort_reverse, self._verified_sort_value,
+        )
+        self._rebuild_one_verify_tree(
+            self.tree_failed, self.failed_rows, bad_recs,
+            self.failed_sort_col, self.failed_sort_reverse, self._failed_sort_value,
+        )
+        self.verify_sub.tab(0, text=f"  验证成功（{len(ok_recs)}）  ")
+        self.verify_sub.tab(1, text=f"  验证失败（{len(bad_recs)}）  ")
+        self._update_verify_count()
+        self._on_verify_selection_changed(self._active_verify_tree())
 
-    def _update_verify_count(self, visible: int) -> None:
-        total = len(self.verified)
+    def _update_verify_count(self, visible: int | None = None) -> None:
+        """顶部与搜索模块显示两个子页的合计命中数."""
+        ok_vis = len(self.tree_verified.get_children())
+        bad_vis = len(self.tree_failed.get_children())
+        visible = ok_vis + bad_vis if visible is None else visible
+        total = len(self.verified) + len(self.failed)
         label = f"{visible} 条" if visible == total else f"{visible} / {total} 条"
         self.lbl_verified_count.configure(text=label, foreground=self.c["ok"])
         self.lbl_search_state.configure(
@@ -1530,13 +1665,16 @@ class App(tk.Tk):
 
     # ---------- 清空验证数据（二次确认） ----------
     def _clear_verified_data(self) -> None:
-        total = len(self.verified)
+        total = len(self.verified) + len(self.failed)
         if total == 0:
             messagebox.showinfo("清空验证数据", "当前没有可清空的验证数据。")
             return
         visible = [
             self.verified_rows[i] for i in self.tree_verified.get_children()
             if i in self.verified_rows
+        ] + [
+            self.failed_rows[i] for i in self.tree_failed.get_children()
+            if i in self.failed_rows
         ]
         filtered = len(visible) < total
         panel = self.c["panel"]
@@ -1557,9 +1695,10 @@ class App(tk.Tk):
         info = tk.Frame(dialog, background=panel)
         info.pack(fill="both", expand=True, padx=18, pady=(0, 6))
         for line in (
-            f"当前搜索结果 {len(visible)} 条，全部验证数据 {total} 条。",
-            "清空后会同步保存到本机，重启不会自动恢复。",
-            "如需恢复，可点「重新载入」从上次运行结果载入。",
+            f"当前搜索结果 {len(visible)} 条，全部验证数据 {total} 条"
+            f"（成功 {len(self.verified)} / 失败 {len(self.failed)}）。",
+            "清空会同时作用于成功与失败两个列表；成功数据保存到本机。",
+            "如需恢复成功数据，可点「重新载入」从上次运行结果载入。",
         ):
             tk.Label(info, text=line, background=panel, foreground=self.c["text_fg"],
                      anchor="w", justify="left",
@@ -1577,10 +1716,12 @@ class App(tk.Tk):
             if scope == "all":
                 removed = total
                 self.verified.clear()
+                self.failed.clear()
             else:
                 removed = len(visible)
                 remove_ids = {id(r) for r in visible}
                 self.verified = [r for r in self.verified if id(r) not in remove_ids]
+                self.failed = [r for r in self.failed if id(r) not in remove_ids]
             self.var_verify_search.set("")
             self._rebuild_verified_tree()
             self._save_verified_state()
@@ -1603,39 +1744,43 @@ class App(tk.Tk):
         dialog.grab_set()
 
     def _copy_verified_url(self, event) -> None:
-        row = self.tree_verified.identify_row(event.y)
+        tree = getattr(event, "widget", self.tree_verified)
+        row = tree.identify_row(event.y)
         if not row:
             return
-        values = self.tree_verified.item(row, "values")
+        values = tree.item(row, "values")
         if len(values) > 2:
             self.clipboard_clear()
             self.clipboard_append(values[2])
             self.log("info", f"已复制地址：{values[2]}")
 
-    # ---------- 验证源右键菜单：播放 / 复制 / 重测 / 删除 ----------
-    def _selected_verified_records(self) -> list[dict]:
-        return [self.verified_rows[i] for i in self.tree_verified.selection()
-                if i in self.verified_rows]
+    # ---------- 验证结果右键 / 按钮栏：按当前子页生效 ----------
+    def _selected_verified_records(self, tree=None) -> list[dict]:
+        tree = tree or self._active_verify_tree()
+        rows = self.failed_rows if tree is self.tree_failed else self.verified_rows
+        return [rows[i] for i in tree.selection() if i in rows]
 
-    def _on_verify_click(self, event) -> str | None:
+    def _on_verify_click(self, event, tree=None) -> str | None:
         """点击行首「选」列 = 勾选/取消该行；勾选即行选中."""
-        if self.tree_verified.identify_region(event.x, event.y) != "cell":
+        tree = tree or self._active_verify_tree()
+        if tree.identify_region(event.x, event.y) != "cell":
             return None
-        if self.tree_verified.identify_column(event.x) != "#1":
+        if tree.identify_column(event.x) != "#1":
             return None
-        row = self.tree_verified.identify_row(event.y)
+        row = tree.identify_row(event.y)
         if not row:
             return None
-        if row in self.tree_verified.selection():
-            self.tree_verified.selection_remove(row)
+        if row in tree.selection():
+            tree.selection_remove(row)
         else:
-            self.tree_verified.selection_add(row)
+            tree.selection_add(row)
         return "break"
 
-    def _on_verify_selection_changed(self, *_args) -> None:
-        self._sync_check_column()
-        rows = self.tree_verified.get_children()
-        selected = self.tree_verified.selection()
+    def _on_verify_selection_changed(self, tree=None) -> None:
+        tree = tree or self._active_verify_tree()
+        self._sync_check_column(tree)
+        rows = tree.get_children()
+        selected = tree.selection()
         if getattr(self, "btn_play_row", None):
             self.btn_play_row.configure(
                 state="normal" if len(selected) == 1 else "disabled")
@@ -1646,29 +1791,38 @@ class App(tk.Tk):
             self.btn_select_all.configure(
                 text="取消全选" if rows and len(selected) >= len(rows) else "全选")
 
-    def _sync_check_column(self) -> None:
+    def _sync_check_column(self, tree=None) -> None:
         """行首勾选框与行选中状态保持一致（☑/☐）."""
-        selected = set(self.tree_verified.selection())
-        for iid in self.tree_verified.get_children():
+        tree = tree or self._active_verify_tree()
+        selected = set(tree.selection())
+        for iid in tree.get_children():
             mark = "☑" if iid in selected else "☐"
-            if self.tree_verified.set(iid, "sel") != mark:
-                self.tree_verified.set(iid, "sel", mark)
+            if tree.set(iid, "sel") != mark:
+                tree.set(iid, "sel", mark)
 
-    def _toggle_select_all_verified(self) -> None:
-        """全选/取消全选（只作用于当前搜索结果里的可见行）."""
-        rows = self.tree_verified.get_children()
+    def _toggle_select_all_verified(self, tree=None) -> None:
+        """全选/取消全选（只作用于当前子页当前搜索结果里的可见行）."""
+        tree = tree or self._active_verify_tree()
+        rows = tree.get_children()
         if not rows:
             return
-        if len(self.tree_verified.selection()) >= len(rows):
-            self.tree_verified.selection_remove(self.tree_verified.selection())
+        if len(tree.selection()) >= len(rows):
+            tree.selection_remove(tree.selection())
         else:
-            self.tree_verified.selection_set(rows)
+            tree.selection_set(rows)
 
     def _show_verified_menu(self, event) -> None:
-        row = self.tree_verified.identify_row(event.y)
-        if row and row not in self.tree_verified.selection():
-            self.tree_verified.selection_set(row)
-        if not self.tree_verified.selection():
+        # 右键可能来自未选中的子页：先切到实际点击的子页再弹菜单
+        widget = getattr(event, "widget", None)
+        if widget is getattr(self, "tree_failed", None):
+            self.verify_sub.select(self.verify_bad_tab)
+        elif widget is getattr(self, "tree_verified", None):
+            self.verify_sub.select(self.verify_ok_tab)
+        tree = self._active_verify_tree()
+        row = tree.identify_row(event.y)
+        if row and row not in tree.selection():
+            tree.selection_set(row)
+        if not tree.selection():
             return
         menu = tk.Menu(
             self, tearoff=0,
@@ -1719,18 +1873,24 @@ class App(tk.Tk):
         if not records:
             return
         remove_ids = {id(r) for r in records}
-        self.verified = [r for r in self.verified if id(r) not in remove_ids]
+        failed_tab = self._active_verify_index() == 1
+        if failed_tab:
+            self.failed = [r for r in self.failed if id(r) not in remove_ids]
+        else:
+            self.verified = [r for r in self.verified if id(r) not in remove_ids]
         self._rebuild_verified_tree()
         self._save_verified_state()
-        message = f"已删除 {len(records)} 条验证数据（可点「重新载入」从 result.json 恢复）"
+        suffix = "" if failed_tab else "（可点「重新载入」从 result.json 恢复）"
+        message = f"已删除 {len(records)} 条验证数据{suffix}"
         self.lbl_verify_hint.configure(text=message, foreground=self.c["ok"])
         self.log("info", message)
 
     def _retest_verified(self) -> None:
-        """右键「重测」：对选中源逐条重新校验；仍可用则刷新数据，失效则移除."""
+        """右键「重测」：成功页重测失败移入失败页；失败页重测成功移入成功页."""
         records = self._selected_verified_records()
         if not records:
             return
+        from_failed = self._active_verify_index() == 1
         settings = self.config_obj.settings
         ffprobe_bin = (self.config_obj.ffprobe_bin()
                        if settings.get("ffprobe_enabled") else "")
@@ -1753,29 +1913,63 @@ class App(tk.Tk):
                     continue
                 now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 if result.ok:
-                    rec.update({
-                        "delay_ms": result.delay_ms,
-                        "speed_kbs": result.speed_kbs,
-                        "resolution": result.resolution or "",
-                        "deep_ok": bool(result.deep_ok),
-                        "last_ok_at": now,
-                    })
-                    self.verified_times[entry.url] = {
-                        "first": rec.get("first_ok_at") or now,
-                        "last": now,
-                    }
+                    first = (self.verified_times.get(entry.url) or {}).get("first") or now
+                    if from_failed:
+                        self.failed = [r for r in self.failed if r is not rec]
+                        ok_rec = self._normalize_verified({
+                            "name": entry.name, "group": entry.group,
+                            "logo": rec.get("logo") or "",
+                            "url": entry.url, "headers": dict(entry.headers or {}),
+                            "delay_ms": result.delay_ms, "speed_kbs": result.speed_kbs,
+                            "resolution": result.resolution or "",
+                            "deep_ok": bool(result.deep_ok),
+                            "source": rec.get("source") or "",
+                            "first_ok_at": first, "last_ok_at": now,
+                        }, from_disk=True)
+                        if entry.url not in (getattr(self, "_blocked_urls", None) or set()):
+                            self.verified.append(ok_rec)
+                    else:
+                        rec.update({
+                            "delay_ms": result.delay_ms,
+                            "speed_kbs": result.speed_kbs,
+                            "resolution": result.resolution or "",
+                            "deep_ok": bool(result.deep_ok),
+                            "last_ok_at": now,
+                        })
+                    self.verified_times[entry.url] = {"first": first, "last": now}
                     # 同步登记到「所有数据源管理」的成功次数
                     self.queue.put(("all_result", result))
                     self.queue.put(("log", "info",
                                     f"重测可用：{entry.name or entry.url}"
                                     f"（延迟 {result.delay_ms:.0f}ms）"))
                 else:
-                    self.verified = [r for r in self.verified if r is not rec]
+                    reason = result.note or result.reason or "无数据"
+                    if from_failed:
+                        rec.update({
+                            "status": "失败", "reason": reason,
+                            "delay_ms": result.delay_ms,
+                            "speed_kbs": result.speed_kbs,
+                            "resolution": result.resolution or "",
+                            "deep_ok": bool(result.deep_ok), "last_at": now,
+                        })
+                    else:
+                        self.verified = [r for r in self.verified if r is not rec]
+                        if entry.url not in (getattr(self, "_blocked_urls", None) or set()):
+                            self.failed.append({
+                                "name": entry.name, "group": entry.group,
+                                "url": entry.url,
+                                "source": rec.get("source") or "",
+                                "headers": dict(entry.headers or {}),
+                                "delay_ms": result.delay_ms,
+                                "speed_kbs": result.speed_kbs,
+                                "resolution": result.resolution or "",
+                                "deep_ok": bool(result.deep_ok),
+                                "status": "失败", "reason": reason, "last_at": now,
+                            })
                     # 失败次数与最新状态同样登记
                     self.queue.put(("all_result", result))
                     self.queue.put(("log", "warn",
-                                    f"重测不可用，已从列表移除：{entry.name or entry.url}"
-                                    f"（{result.reason or '无数据'}）"))
+                                    f"重测不可用：{entry.name or entry.url}（{reason}）"))
             self.queue.put(("retest_done",))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1816,6 +2010,11 @@ class App(tk.Tk):
         return render_txt(channels, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
     def _export_verified(self, fmt: str) -> None:
+        if self._active_verify_index() == 1:
+            hint = "失败列表不提供导出，请切换到「验证成功」子页"
+            self.lbl_verify_hint.configure(text=hint, foreground=self.c["warn"])
+            self.log("warn", f"导出取消：{hint}")
+            return
         records = self._selected_verified_or_all()
         if not records:
             hint = ("当前搜索结果为空，没有可导出的可用源" if self._verify_terms()
@@ -2226,9 +2425,13 @@ class App(tk.Tk):
             rec["blocked"] = True
             rec["blocked_at"] = now
             self._blocked_urls.add(url)
-        if restored:
-            self.verified = [r for r in self.verified if r.get("url") not in url_set]
+        # 屏蔽源可能只在失败页（restored=0），两页都要按 URL 清理
+        ok_before, bad_before = len(self.verified), len(self.failed)
+        self.verified = [r for r in self.verified if r.get("url") not in url_set]
+        self.failed = [r for r in self.failed if r.get("url") not in url_set]
+        if len(self.verified) != ok_before:
             self._save_verified_state()
+        if len(self.verified) != ok_before or len(self.failed) != bad_before:
             self._rebuild_verified_tree()
         self._save_all_records()
         self._rebuild_all_trees()
@@ -2253,6 +2456,8 @@ class App(tk.Tk):
                 if not self._find_verified(url):
                     restored.append(self._normalize_verified(snap, from_disk=True))
         if restored:
+            restored_urls = {r.get("url") for r in restored}
+            self.failed = [r for r in self.failed if r.get("url") not in restored_urls]
             self.verified.extend(restored)
             self._save_verified_state()
             self._rebuild_verified_tree()
@@ -3075,6 +3280,7 @@ class App(tk.Tk):
             self._blocked_urls.discard(url or "")
             self._blocked_list.pop(url or "", None)
         self.verified = [r for r in self.verified if r.get("url") not in urls]
+        self.failed = [r for r in self.failed if r.get("url") not in urls]
         self._save_verified_state()
         self._rebuild_verified_tree()
         self._rebuild_all_trees()
@@ -3604,8 +3810,9 @@ class App(tk.Tk):
         self.lbl_run_state.configure(text="已完成", foreground=self.c["ok"])
         self.lbl_result_state.configure(text=f"{len(self.results)} 条", foreground=self.c["ok"])
         if getattr(self.engine, "merge_previous", False):
-            # 排重检测 / 选择源检测合并写出：验证结果页改从合并后的 result.json 恢复
-            self._reload_verified_from_disk()
+            # 排重检测 / 选择源检测合并写出：成功页从合并后的 result.json 恢复；
+            # 失败页保留本次运行实时收集到的失败/已过滤源
+            self._reload_verified_from_disk(clear_failed=False)
         else:
             self._rebuild_verified_tree()
             self._save_verified_state()
@@ -3613,7 +3820,9 @@ class App(tk.Tk):
         self._save_all_records()
         self._rebuild_all_trees()
         self.lbl_verify_hint.configure(
-            text=f"本次运行得到 {len(self.verified)} 条验证数据；导出按当前搜索结果",
+            text=(f"本次运行：验证成功 {len(self.verified)} 条 / "
+                  f"验证失败 {len(self.failed)} 条（失败仅本次运行，不持久化）；"
+                  f"导出按当前搜索结果"),
             foreground=self.c["ok"],
         )
         self._refresh_statusbar()
