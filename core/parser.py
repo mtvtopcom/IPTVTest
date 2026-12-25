@@ -33,6 +33,10 @@ HEADER_KEY_MAP = {
     "http-cookie": "Cookie",
     "cookie": "Cookie",
 }
+# 同行多地址分隔符：仅当 # / ; / ； 后紧跟 http(s):// 时才视为新地址。
+# 这样 URL 自身的查询参数（?a=1;b=2）与 fragment（#t=1）不会被误拆。
+INLINE_URL_SPLIT_RE = re.compile(r"[#;；]\s*(?=https?://)", re.I)
+WHITESPACE_RE = re.compile(r"\s")
 
 
 def is_http_url(value: str) -> bool:
@@ -43,6 +47,29 @@ def is_http_url(value: str) -> bool:
         return bool(urlparse(v).netloc)
     except ValueError:
         return False
+
+
+def split_inline_urls(value: str) -> List[str]:
+    """严格拆分同一行内以 # / ; / ； 分隔的多条 http(s) 地址.
+
+    规则：
+    1. 分隔符后必须紧跟 http:// 或 https:// 才切分，避免误伤 URL 查询参数
+       中的分号与 fragment 中的 #；
+    2. 每段必须是单个合法 http(s) URL：无空白、有主机名、不含控制字符；
+    3. 不合规片段直接丢弃，绝不让「粘连的多地址」冒充一条有效线路。
+    """
+    raw = (value or "").strip()
+    if not raw:
+        return []
+    out: List[str] = []
+    for part in INLINE_URL_SPLIT_RE.split(raw):
+        u = part.strip()
+        if WHITESPACE_RE.search(u) or not is_http_url(u):
+            continue
+        if any(ord(ch) < 32 for ch in u):
+            continue
+        out.append(u)
+    return out
 
 
 def clean_name(name: str) -> str:
@@ -119,26 +146,32 @@ def parse_m3u(text: str, source: str = "local") -> List[Entry]:
             if pending is not None:
                 pending["headers"].update(_parse_option_headers(line))
             continue
-        if not (is_http_url(line) or "://" in line):
+        urls = split_inline_urls(line)
+        if not urls and "://" in line and not INLINE_URL_SPLIT_RE.search(line) \
+                and not WHITESPACE_RE.search(line):
+            # 非 http(s) 协议（如 rtmp://）仍交给 filter_entries 归类为「协议不支持」
+            urls = [line]
+        if not urls:
             continue
         if pending is None:
             pending = {
-                "name": _url_host_name(line),
+                "name": _url_host_name(urls[0]),
                 "group": "",
                 "logo": "",
                 "headers": {},
             }
-        entries.append(
-            Entry(
-                name=pending["name"],
-                url=line,
-                group=pending["group"],
-                key=name_key(pending["name"]),
-                source=source,
-                logo=pending["logo"],
-                headers=dict(pending["headers"]),
+        for url in urls:
+            entries.append(
+                Entry(
+                    name=pending["name"],
+                    url=url,
+                    group=pending["group"],
+                    key=name_key(pending["name"]),
+                    source=source,
+                    logo=pending["logo"],
+                    headers=dict(pending["headers"]),
+                )
             )
-        )
         pending = None
     return entries
 
@@ -167,10 +200,10 @@ def parse_txt(text: str, source: str = "local") -> List[Entry]:
             else:
                 continue
 
-        parts = [u.strip() for u in rest.split("#") if u.strip()]
-        urls = [u for u in parts if is_http_url(u)]
-        if not urls:
-            urls = [u for u in parts if "://" in u]
+        urls = split_inline_urls(rest)
+        if not urls and "://" in rest and not INLINE_URL_SPLIT_RE.search(rest) \
+                and not WHITESPACE_RE.search(rest):
+            urls = [rest]
         if not urls:
             continue
         for url in urls:

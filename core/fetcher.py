@@ -70,8 +70,9 @@ def looks_like_url_list(text: str) -> bool:
     candidates = [line for line in lines if not line.startswith("#")]
     if len(candidates) < 2:
         return False
-    # 所有非注释行都必须是纯 URL，且不含 TXT 常见的逗号 / 多源 # 分隔。
+    # 所有非注释行都必须是单个纯 URL，且不含 TXT 常见的逗号 / 多源 # ; 分隔。
     return all(is_http_url(line) and "," not in line and "#" not in line
+               and ";" not in line and "；" not in line
                for line in candidates)
 
 

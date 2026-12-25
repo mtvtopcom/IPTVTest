@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.14](https://img.shields.io/badge/Release-v1.1.14-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.15](https://img.shields.io/badge/Release-v1.1.15-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -53,7 +53,7 @@
 
 ## 功能特性
 
-- **数据源管理**：文件源（M3U/TXT）、订阅源（自动展开链接列表子订阅）、输入源（粘贴文本），实时显示每个源解析出的条数
+- **数据源管理**：文件源（M3U/TXT）、订阅源（自动展开链接列表子订阅）、输入源（粘贴文本），实时显示每个源解析出的条数；同一频道的多条地址可分行写，也可在同一行用 `#` 或 `;` 分隔（TXT 与 M3U 均支持，严格按「分隔符后紧跟 http(s)://」拆分，不误伤 URL 查询参数中的分号与 `#` 片段，畸形地址直接丢弃）
 - **单次验证**：
   - **选择源检测**：以弹窗形式列出全部文件源 / 订阅源 / 输入源，勾选后可在弹窗内直接发起「排重检测」或「全量检测」；勾选状态保留并影响页面上的两种检测，未勾选或全选 = 全部源；页面仅显示当前源范围提示（勾选了部分源时会明确标出不含文件源 / 输入源），不常驻勾选区
   - **排重检测**：在检测范围内只测「所有数据源管理」登记簿里没有的新地址，原来检测过的地址一律跳过
@@ -86,7 +86,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.14.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.15.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -123,6 +123,11 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-25（v1.1.15）
+- **严格检查输入格式，支持同行 `#` / `;` 分隔多地址**：TXT 与 M3U 中，同一频道多条地址分行写时仍按「分组 + 台名」合并成多条线路；针对少数把多条地址写在同一行、用 `#` 或 `;` 分隔的输入（如 `新疆卫视,http://...?zxinjd;http://...`、`农林卫视,http://...#http://...`），新增 `core/parser.py::split_inline_urls()` 统一严格拆分
+- **严格拆分规则**：仅当 `#` / `;` / `；` 后紧跟 `http://` 或 `https://` 才视为新地址起点，因此 URL 自身查询参数中的分号（如 `?token=x;session=2`）与 `#` 片段（如 `#t=1`）保持完整不被误拆；每段必须无空白、有主机名、无控制字符，畸形片段直接丢弃，不让粘连的多地址冒充一条有效线路；M3U 同行多地址共享同一 `#EXTINF` 的名称 / 分组 / 台标 / 请求头
+- **订阅列表判定同步收紧**：`core/fetcher.py::looks_like_url_list()` 排除含 `#` / `;` 的行，避免把同行多地址误判为订阅地址列表去展开抓取；`selftest.py` 新增 5 项输入格式自检，专项回归 23/23 通过
 
 ### 2026-12-24（v1.1.14）
 - **分组名称管理列表支持多选**：此前列表使用 Treeview 原生 `extended` 模式，在 macOS 上单击新行会清掉此前选中项，表现为「点第二个分组前一个就取消」。现改为点击行直接切换勾选状态，逐行单击即可累加多选，再次单击同一行取消该行而保留其余勾选；「选」列 ☑/☐、原生多选高亮与「当前勾选 N 个分组」统计实时同步

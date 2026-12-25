@@ -25,7 +25,7 @@ from core.api import ApiServer  # noqa: E402
 from core.config import Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.fetcher import collect, looks_like_url_list  # noqa: E402
-from core.parser import parse_auto  # noqa: E402
+from core.parser import parse_auto, parse_m3u, parse_txt, split_inline_urls  # noqa: E402
 
 PACKET = bytearray(b"\x00" * 188)
 PACKET[0] = 0x47
@@ -310,6 +310,32 @@ def main() -> int:
           "HLS 分片列表作为订阅地址解析为 1 条可播放源", failures)
     check(len(parse_auto(MASTER, f"subscribe:{base}/master.m3u8")) == 1,
           "多级 HLS 作为订阅地址解析为 1 条可播放源", failures)
+
+    print("\n--- 同行多地址输入格式严格检查 ---")
+    u1 = "http://218.84.12.186:8001/hls/main/playlist.m3u8?zxinjd"
+    u2 = "http://218.84.12.186:8001/hls/main/playlist.m3u8zxinjd"
+    u3 = "http://222.90.21.30:9901/hls/66/index.m3u8"
+    u4 = "http://gxlive.snrtv.com/nlws-SD.m3u8"
+    inline_txt = (f"新疆,#genre#\n新疆卫视,{u1};{u2}\n农林卫视,{u3}#{u4}\n")
+    split_txt = (f"新疆,#genre#\n新疆卫视,{u1}\n新疆卫视,{u2}\n"
+                 f"农林卫视,{u3}\n农林卫视,{u4}\n")
+    got = [(e.name, e.url, e.group) for e in parse_txt(inline_txt)]
+    want = [(e.name, e.url, e.group) for e in parse_txt(split_txt)]
+    check(got == want and len(got) == 4,
+          "TXT 同行 # / ; 分隔多地址与分行写法等价", failures)
+    inline_m3u = ('#EXTM3U\n#EXTINF:-1 tvg-name="新疆卫视" group-title="新疆",新疆卫视\n'
+                  f"{u1}#{u2}\n#EXTINF:-1 tvg-name=\"农林卫视\" group-title=\"新疆\",农林卫视\n"
+                  f"{u3};{u4}\n")
+    check([e.url for e in parse_m3u(inline_m3u)] == [u1, u2, u3, u4],
+          "M3U 同行 # / ; 分隔多地址按每条线路拆开", failures)
+    q = "http://a.test/live.m3u8?token=x;session=2"
+    frag = "http://a.test/live.m3u8#t=1"
+    check(split_inline_urls(q) == [q] and split_inline_urls(frag) == [frag],
+          "URL 自身查询参数分号与 fragment 不误拆", failures)
+    check(split_inline_urls(f"{u1};http://bad host/x") == [u1],
+          "含空白或残缺的畸形地址被严格丢弃", failures)
+    check(not looks_like_url_list(f"{u1};{u2}\n{u3}#{u4}\n"),
+          "同行多地址不被误判为订阅链接列表", failures)
 
     sub_home = Path(tempfile.mkdtemp(prefix="iptv-subtest-"))
     sub_config = Config(sub_home)
