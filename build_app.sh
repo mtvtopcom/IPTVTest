@@ -46,8 +46,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>cn.local.iptvupdater</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1.15</string>
-  <key>CFBundleVersion</key><string>1.1.15</string>
+  <key>CFBundleShortVersionString</key><string>1.1.16</string>
+  <key>CFBundleVersion</key><string>1.1.16</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <!-- 固定白天外观：系统深色模式下 AppKit 也用浅色 Aqua 绘制 -->

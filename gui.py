@@ -1912,7 +1912,8 @@ class App(tk.Tk):
             entry = SimpleNamespace(
                 name=item.get("name") or "未命名频道",
                 url=item.get("url") or "",
-                group=self.group_overrides.apply(item.get("url") or "", item.get("group")),
+                group=group_label(self.group_overrides.apply(
+                    item.get("url") or "", item.get("group"))),
                 logo=item.get("logo") or "",
                 headers=item.get("headers") or {},
                 key="",
@@ -2978,15 +2979,23 @@ class App(tk.Tk):
     def _render_all_export(self, records: list[dict], fmt: str) -> str:
         """TXT/M3U/M3U8 复用 writer 渲染，JSON 输出登记簿明细."""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # 先按分组首次出现顺序聚合：TXT / M3U / M3U8 / JSON 顺序完全一致，
+        # 且每个分组在 TXT 中恰好输出一条「分组,#genre#」行。
+        buckets: dict[str, list[dict]] = {}
+        for r in records:
+            group = group_label(self.group_overrides.apply(
+                r.get("url") or "", r.get("group")))
+            buckets.setdefault(group, []).append(r)
+        ordered = [r for group in buckets for r in buckets[group]]
         if fmt == "json":
             payload = {
                 "updated_at": now,
-                "total": len(records),
+                "total": len(ordered),
                 "entries": [
                     {
                         "name": r.get("name") or "",
-                        "group": self.group_overrides.apply(
-                            r.get("url") or "", r.get("group")),
+                        "group": group_label(self.group_overrides.apply(
+                            r.get("url") or "", r.get("group"))),
                         "url": r.get("url") or "",
                         "source": r.get("source") or "",
                         "headers": r.get("headers") or {},
@@ -2994,15 +3003,18 @@ class App(tk.Tk):
                         "fail_count": int(r.get("fail_count") or 0),
                         "last_status": r.get("last_status") or "",
                         "last_at": r.get("last_at") or "",
+                        "first_ok_at": r.get("first_ok_at") or r.get("first_seen") or "",
+                        "last_ok_at": r.get("last_ok_at") or r.get("last_at") or "",
                     }
-                    for r in records
+                    for r in ordered
                 ],
             }
             return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
         views = []
-        for r in records:
+        for r in ordered:
             name = (r.get("name") or "未命名频道").strip() or "未命名频道"
-            group = self.group_overrides.apply(r.get("url") or "", r.get("group"))
+            group = group_label(self.group_overrides.apply(
+                r.get("url") or "", r.get("group")))
             entry = SimpleNamespace(
                 name=name, url=r.get("url") or "", group=group, logo="",
                 headers=r.get("headers") or {}, key=f"{group}\x1f{name}",

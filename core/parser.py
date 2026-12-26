@@ -16,7 +16,6 @@ QUALITY_RE = re.compile(
     r'高码|低码|倍速|备用\d*|线路\d*|主线路|源\d*'
     r')[\s\)\]\-_】]*$'
 )
-EXTINF_PREFIX_RE = re.compile(r'(?i)^#EXTINF\s*:\s*[^,]*')
 # HLS 播放列表（master 变体列表 / media 分片列表）的特征标签。
 HLS_PLAYLIST_TAGS = (
     "#ext-x-stream-inf", "#ext-x-targetduration", "#ext-x-media-sequence",
@@ -131,9 +130,11 @@ def parse_m3u(text: str, source: str = "local") -> List[Entry]:
         if upper.startswith("#EXTM3U"):
             continue
         if upper.startswith("#EXTINF"):
-            attrs = {k.lower(): v for k, v in TAG_RE.findall(line)}
-            stripped = EXTINF_PREFIX_RE.sub("", line)
-            display = TAG_RE.sub("", stripped).lstrip(" ,").strip()
+            # 先剥离带引号的属性，再按第一个逗号取显示名：
+            # 这样 tvg-name / 显示名中含逗号（如「浙江,财经」）也不会把属性混进台名。
+            body = line.split(":", 1)[1] if ":" in line else line
+            attrs = {k.lower(): v for k, v in TAG_RE.findall(body)}
+            display = TAG_RE.sub("", body).lstrip().partition(",")[2].strip()
             name = clean_name(display or attrs.get("tvg-name") or "")
             pending = {
                 "name": name,

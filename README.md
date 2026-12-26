@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.15](https://img.shields.io/badge/Release-v1.1.15-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.16](https://img.shields.io/badge/Release-v1.1.16-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -63,7 +63,7 @@
 - **验证结果**：分「验证成功」「验证失败」两个子页 —— **只显示本次单次验证的实测结果**，不载入历史数据、不持久化，重启或下次检测后清空；成功页含「首次验证成功 / 最新验证成功」两列，失败页显示失败 / 已过滤源与失败原因；排重检测 / 选择源检测合并上次成功结果只写入 `result` 文件，不回填本页；两页共用搜索（含「状态 / 失败原因」范围）与表头排序，支持全选 / 播放 / 复制 / 批量重测 / 删除，重测在两页间自动流转；「清空所有验证数据」一次清空双列表，成功页按搜索结果导出 M3U / TXT
 - **所有数据源管理**：安装以来导入过的全部数据（按 URL 归并，同址只存一条），分「验证成功 / 验证失败 / 屏蔽数据源」三个子页，累计成功次数、失败次数、最新状态与最近验证时间；重测只累加不清空；成功 / 失败页可把源「屏蔽」到第三页（不再导出 / 不显示），屏蔽页可解除屏蔽或真删除
   - **分组名统一**：解析时去掉 emoji 图标与标点，只保留文字 / 数字 / 字母（`☘️浙江频道`→`浙江频道`、`🌊港·澳·台`→`港澳台`、`VOD Movies (EN)`→`VOD Movies EN`）；同名分组自动合并。历史数据在启动时迁移一次，写回前自动备份 `.bak`，页面分组列与导出文件同步生效
-  - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（`#genre#` 分组格式）、M3U / M3U8（`#EXTM3U`，内容相同仅扩展名不同）、JSON（含次数与验证时间）四种直播格式，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
+  - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；导出顺序跟随当前列表排序。支持 TXT（每个分组恰好一条 `#genre#` 分组行，同频道多条地址分行写，台名中的逗号清洗为空格）、M3U / M3U8（`#EXTM3U` + `#EXTINF` 的 `tvg-name` / `group-title` / `tvg-logo` + `#EXTVLCOPT` 请求头，内容相同仅扩展名不同，含逗号的台名可正确回读）、JSON（扁平 `entries`，含频道名、清洗后分组、地址、来源、请求头、成功/失败次数与首次/最新验证时间）四种直播格式；四格式统一按「分组 + 台名」归组并保持相同分组顺序，空分组统一显示「未分组」，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
   - **右键更改分组**：在「验证成功」页勾选多条源，右键选「更改分组…」，弹窗按「分组名 / 数量」两列展示（表头可正 / 倒序，数量按数值排），可搜索分组名快速定位；从已有分组里选或输入新名字直接新建（含「分组名称管理」里新建的空分组）；同步更新管理页列表、验证结果页、导出弹窗与 `result.m3u/txt/json`（写回前自动备份 `.bak`），之后的重测 / 全量检测也不会把手动分组改回去
   - **分组名称管理**：顶部「分组名称管理」按钮提供 **新建分组 / 合并分组 / 关键字替换**。搜索分组名后默认全选命中分组，单击任意行勾选 / 取消且**支持多选**（点第二个分组不会取消前一个；「选」表头全选 / 清空仅作用当前过滤结果），列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可排序；新建的分组名存入持久目录 `config/groups_catalog.json`（空分组重启仍在，可在「更改分组」选用）；合并把勾选分组内全部源统一改名为目标分组名；关键字替换对勾选分组名做查找替换（结果为空自动跳过）。改名同步作用于 **成功 / 失败 / 屏蔽全部数据**，包括持久覆盖、屏蔽快照、验证结果页内存列表、导出弹窗与 `result.m3u/txt/json`
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
@@ -86,7 +86,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.15.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.16.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -123,6 +123,13 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-26（v1.1.16）
+- **全面检查导出逻辑，四格式统一符合规则**：TXT / M3U / M3U8 / JSON 均按「分组 + 台名」归组并保持相同分组顺序，空分组统一显示「未分组」，频道名、分组、地址、请求头、成功/失败次数与验证时间等详细信息完整
+- **修复含逗号台名回读错乱**：`core/parser.py::parse_m3u()` 改为先剥离带引号的 `#EXTINF` 属性再按首个逗号取显示名，解决 `tvg-name="浙江,财经"` 这类台名被解析器混入属性文本、导致电视台名称错乱的问题；`core/writer.py::build_channels()` 同样改按「分组 + 台名」归组并在输出层统一清洗分组名，避免同名频道跨分组被错误合并
+- **TXT 分组行严格规范**：`render_txt()` 按分组首次出现顺序聚合，每个分组恰好输出一条 `分组,#genre#` 行（此前并发检测或交错顺序会重复输出分组行），同频道多条地址分行写，台名中的逗号替换为空格避免破坏分隔规则
+- **导出与输出一致性**：导出弹窗与 `_render_all_export()` / `_render_verified()` 统一采用 `group_label` 分组口径；M3U / M3U8 为空分组写入 `group-title="未分组"`，JSON 补齐 `first_ok_at` / `last_ok_at`；M3U8 与 M3U 内容完全一致
+- **自检覆盖**：`selftest.py` 新增 4 项导出格式规则检查，专项回归 27/27 通过（含四格式往返一致性、分组行、含逗号台名、请求头、JSON 明细与勾选分组导出）
 
 ### 2026-12-25（v1.1.15）
 - **严格检查输入格式，支持同行 `#` / `;` 分隔多地址**：TXT 与 M3U 中，同一频道多条地址分行写时仍按「分组 + 台名」合并成多条线路；针对少数把多条地址写在同一行、用 `#` 或 `;` 分隔的输入（如 `新疆卫视,http://...?zxinjd;http://...`、`农林卫视,http://...#http://...`），新增 `core/parser.py::split_inline_urls()` 统一严格拆分

@@ -25,7 +25,9 @@ from core.api import ApiServer  # noqa: E402
 from core.config import Config  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.fetcher import collect, looks_like_url_list  # noqa: E402
+from core.models import CheckResult, Entry  # noqa: E402
 from core.parser import parse_auto, parse_m3u, parse_txt, split_inline_urls  # noqa: E402
+from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
 
 PACKET = bytearray(b"\x00" * 188)
 PACKET[0] = 0x47
@@ -360,6 +362,37 @@ def main() -> int:
           "真订阅链接列表展开成 2 个子源", failures)
     check(len(list_exp.get(f"{base}/subs.txt") or []) == 2,
           "collect 返回链接列表展开映射", failures)
+
+    print("\n--- 导出格式规则检查 ---")
+    fmt_results = [
+        CheckResult(entry=Entry(name="央视综合", url="http://a.test/1.m3u8",
+                                group="央视综合"),
+                    ok=True, speed_kbs=800, delay_ms=20),
+        CheckResult(entry=Entry(name="浙江,财经", url="http://b.test/2.m3u8",
+                                group="浙江卫视"),
+                    ok=True, speed_kbs=900, delay_ms=18),
+        CheckResult(entry=Entry(name="新闻", url="http://c.test/3.m3u8",
+                                group="央视综合"),
+                    ok=True, speed_kbs=700, delay_ms=30),
+        CheckResult(entry=Entry(name="未命名", url="http://d.test/4.m3u8",
+                                group=""),
+                    ok=True, speed_kbs=600, delay_ms=40),
+    ]
+    fmt_channels = build_channels(fmt_results, {"min_speed_kbs": 0, "max_per_channel": 0})
+    fmt_txt = render_txt(fmt_channels, "2026-12-26 17:00:00")
+    fmt_m3u = render_m3u(fmt_channels)
+    check([l for l in fmt_txt.splitlines() if l.endswith(",#genre#")]
+          == ["央视综合,#genre#", "浙江卫视,#genre#", "未分组,#genre#"],
+          "TXT 每个分组恰好一条分组行且空分组兜底未分组", failures)
+    check("浙江 财经,http://b.test/2.m3u8" in fmt_txt,
+          "TXT 台名逗号清洗为空格，不破坏分隔规则", failures)
+    check('group-title="未分组",未命名' in fmt_m3u
+          and 'tvg-name="浙江,财经" group-title="浙江卫视",浙江,财经' in fmt_m3u,
+          "M3U 保留分组属性与含逗号台名", failures)
+    fmt_parsed = parse_m3u(fmt_m3u)
+    check([(e.name, e.group, e.url) for e in fmt_parsed]
+          == [(e.entry.name, e.entry.group or "未分组", e.entry.url) for e in fmt_results],
+          "M3U 回读台名 / 分组 / 地址与原始结果一致", failures)
 
     print("\n--- 空数据源保护 ---")
     empty_home = Path(tempfile.mkdtemp(prefix="iptv-emptytest-"))

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import List
 
 from .config import Config
+from .groups import group_label
 from .models import CheckResult, RunSummary
 from .parser import name_key
 
@@ -36,12 +37,14 @@ def build_channels(results: List[CheckResult], settings: dict) -> List[dict]:
         if min_speed > 0 and result.speed_kbs < min_speed:
             continue
         entry = result.entry
-        key = entry.key or name_key(entry.name)
+        group = group_label(entry.group)
+        # 按「分组 + 台名」归组，避免同名频道跨分组被错误合并、丢失分组信息
+        key = f"{group}\x1f{entry.key or name_key(entry.name)}"
         if key not in groups:
             groups[key] = {
                 "key": key,
                 "name": entry.name,
-                "group": entry.group,
+                "group": group,
                 "logo": entry.logo,
                 "sources": [],
             }
@@ -67,8 +70,8 @@ def render_m3u(channels: List[dict]) -> str:
                 attrs.append(f'tvg-name="{name}"')
             if channel.get("logo"):
                 attrs.append(f'tvg-logo="{_attr(channel["logo"])}"')
-            if channel.get("group"):
-                attrs.append(f'group-title="{_attr(channel["group"])}"')
+            group = group_label(channel.get("group"))
+            attrs.append(f'group-title="{_attr(group)}"')
             lines.append("#EXTINF:-1 " + " ".join(attrs) + f",{name}")
             for key, value in (result.entry.headers or {}).items():
                 vlc_key = HEADER_TO_VLC.get(str(key).lower())
@@ -79,20 +82,28 @@ def render_m3u(channels: List[dict]) -> str:
 
 
 def render_txt(channels: List[dict], updated_at: str) -> str:
+    """TXT 规则：每个分组恰好一条「分组,#genre#」，同频道多条地址分行写."""
     total_sources = sum(len(c["sources"]) for c in channels)
     lines = [
         f"# 更新时间: {updated_at}",
         f"# 共 {len(channels)} 个频道 / {total_sources} 个可用源",
     ]
-    last_group = None
+    # 按首次出现顺序聚合分组，避免并发检测 / 导出时同一分组重复输出分组行；
+    # 组内频道与线路顺序保持不变。
+    buckets: dict[str, List[dict]] = {}
+    group_order: List[str] = []
     for channel in channels:
-        group = (channel.get("group") or "未分组").replace(",", " ")
-        if group != last_group:
-            lines.append(f"{group},#genre#")
-            last_group = group
-        name = channel["name"].replace(",", " ").replace("，", " ")
-        for result in channel["sources"]:
-            lines.append(f"{name},{result.entry.url}")
+        group = group_label(channel.get("group")).replace(",", " ").replace("，", " ")
+        if group not in buckets:
+            buckets[group] = []
+            group_order.append(group)
+        buckets[group].append(channel)
+    for group in group_order:
+        lines.append(f"{group},#genre#")
+        for channel in buckets[group]:
+            name = channel["name"].replace(",", " ").replace("，", " ")
+            for result in channel["sources"]:
+                lines.append(f"{name},{result.entry.url}")
     return "\n".join(lines) + "\n"
 
 
