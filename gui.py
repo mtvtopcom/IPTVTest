@@ -29,6 +29,7 @@ from core.fetcher import decode_bytes  # noqa: E402
 from core.groups import GroupCatalog, GroupOverrides, clean_group, group_label  # noqa: E402
 from core.models import Entry  # noqa: E402
 from core.parser import parse_auto  # noqa: E402
+from core.sorting import SORT_MODE_LABELS, sort_channels  # noqa: E402
 from core.writer import (  # noqa: E402
     build_channels, render_m3u, render_txt, rewrite_result_groups,
 )
@@ -127,7 +128,8 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 「导出 ▾」弹窗只按分组选择内容：列表分「分组名 / 有效源（XX 条）」两列，
      点击表头可在正序 / 倒序间切换（有效源按条数数值排，分组名按名称排），
      支持搜索分组、全选 / 清空（只作用于当前过滤结果），点击行可勾选/取消，
-     不再逐条列出频道，打开更快。导出顺序跟随当前列表排序。
+     不再逐条列出频道，打开更快。弹窗列表排序用于分组浏览与勾选，
+     导出文件内部的分组 / 台名顺序按「设置 → 导出与结果排序」统一排列。
      支持 TXT / M3U / M3U8 / JSON 四种格式，实时显示将导出条数。
      只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制；
      M3U 与 M3U8 内容相同（#EXTM3U），仅扩展名不同以兼容不同播放器。
@@ -135,6 +137,11 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
 5. 设置
    · 页面顶部「常用操作」里有打开日志目录、打开配置目录、使用说明。
    · 检测参数、深度校验、黑白名单、定时更新、本地 API 都在这里。
+   · 「导出与结果排序」可切换「拼音 + 自然数 / 自然数 / 原顺序」，
+     并填写置顶分组（一行一个）；未列出的分组按源条数降序，
+     「未分组」始终最后。组内台名按拼音 + 自然数（CCTV-2 < CCTV-13），
+     同台多条线路按深度校验、速率、延迟排序，TXT / M3U / M3U8 / JSON
+     与每次检测结果统一生效。
    · 黑白名单每格一行一个条目（逗号不是分隔符），# 开头的行当注释忽略；
      排除关键词匹配频道名或地址，排除域名匹配 URL 的主机名，仅保留关键词留空不过滤。
    · 「启动 API / 停止 API」在设置页，启动后显示播放器可订阅的地址（可选中复制）。
@@ -980,12 +987,36 @@ class App(tk.Tk):
         return frame, body, state
 
     def _build_settings_tab(self) -> None:
-        outer = ttk.Frame(self.tab_settings, padding=8)
-        outer.pack(fill="both", expand=True)
+        # 滚动容器：模块增多或窗口较小时内容不被 grid 挤压（按钮高度保持完整）
+        canvas = tk.Canvas(self.tab_settings, background=self.c["panel"],
+                           highlightthickness=0, bd=0)
+        vbar = ttk.Scrollbar(self.tab_settings, orient="vertical",
+                             command=canvas.yview)
+        canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        outer = ttk.Frame(canvas, padding=8)
+        outer_win = canvas.create_window((0, 0), window=outer, anchor="nw")
+
+        def _sync_canvas(_event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _on_canvas_resize(event) -> None:
+            canvas.itemconfigure(outer_win, width=event.width)
+            _sync_canvas()
+
+        def _on_wheel(event) -> None:
+            canvas.yview_scroll(-int(event.delta / 120), "units")
+
+        canvas.bind("<Configure>", _on_canvas_resize)
+        outer.bind("<Configure>", _sync_canvas)
+        canvas.bind("<MouseWheel>", _on_wheel)
+        outer.bind("<MouseWheel>", _on_wheel)
         outer.columnconfigure(0, weight=1)
         outer.columnconfigure(1, weight=1)
-        outer.rowconfigure(1, weight=1)
-        outer.rowconfigure(2, weight=1)
+        outer.rowconfigure(1, weight=0)
+        outer.rowconfigure(2, weight=0)
+        outer.rowconfigure(3, weight=0)
 
         # 常用操作：原「打开输出目录」已移到验证源管理页，这里换成打开日志目录
         tools, tools_body, self.lbl_ffprobe = self._module(outer, "常用操作")
@@ -1090,8 +1121,26 @@ class App(tk.Tk):
         ttk.Label(line2, text="或每天").pack(side="left", padx=(8, 0))
         ttk.Entry(line2, textvariable=self.var_schedule_time, width=8).pack(side="left", padx=4)
 
+        sort_mod, sort_body, self.lbl_sort_state = self._module(
+            outer, "导出与结果排序")
+        sort_mod.grid(row=3, column=0, columnspan=2, sticky="we",
+                      padx=(0, 6), pady=(8, 0))
+        sort_line = ttk.Frame(sort_body)
+        sort_line.pack(fill="x", pady=(0, 6))
+        ttk.Label(sort_line, text="排序方式").pack(side="left")
+        self.var_sort_mode = tk.StringVar()
+        ttk.Combobox(sort_line, textvariable=self.var_sort_mode,
+                     values=list(SORT_MODE_LABELS.values()), state="readonly",
+                     width=24).pack(side="left", padx=8)
+        ttk.Label(sort_line, text="置顶分组（一行一个，其余按条数降序，未分组最后）",
+                  foreground=self.c["muted"]).pack(side="left")
+        self.txt_group_priority = tk.Text(sort_body, **self._text_kwargs(
+            height=3, wrap="word", font=("Helvetica", 11)))
+        self.txt_group_priority.pack(fill="x")
+        self._bind_text_menu(self.txt_group_priority)
+
         footer = ttk.Frame(outer, padding=(10, 8))
-        footer.grid(row=3, column=0, columnspan=2, sticky="we")
+        footer.grid(row=4, column=0, columnspan=2, sticky="we")
         ttk.Button(footer, text="保存设置", style="Accent.TButton",
                    command=self._save_settings).pack(side="left")
         ttk.Button(footer, text="恢复默认", command=self._restore_defaults).pack(side="left", padx=8)
@@ -1926,7 +1975,10 @@ class App(tk.Tk):
                 speed_kbs=float(item.get("speed_kbs") or 0),
                 delay_ms=float(item.get("delay_ms") or 0),
             ))
-        channels = build_channels(views, {"min_speed_kbs": 0, "max_per_channel": 0})
+        channels = sort_channels(
+            build_channels(views, {"min_speed_kbs": 0, "max_per_channel": 0}),
+            self.config_obj.settings,
+        )
         if fmt == "m3u":
             return render_m3u(channels)
         return render_txt(channels, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
@@ -2977,17 +3029,30 @@ class App(tk.Tk):
             foreground=self.c["ok"] if n else self.c["warn"])
 
     def _render_all_export(self, records: list[dict], fmt: str) -> str:
-        """TXT/M3U/M3U8 复用 writer 渲染，JSON 输出登记簿明细."""
+        """四格式复用同一排序与渲染，顺序完全一致."""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        # 先按分组首次出现顺序聚合：TXT / M3U / M3U8 / JSON 顺序完全一致，
-        # 且每个分组在 TXT 中恰好输出一条「分组,#genre#」行。
-        buckets: dict[str, list[dict]] = {}
+        views = []
         for r in records:
+            name = (r.get("name") or "未命名频道").strip() or "未命名频道"
             group = group_label(self.group_overrides.apply(
                 r.get("url") or "", r.get("group")))
-            buckets.setdefault(group, []).append(r)
-        ordered = [r for group in buckets for r in buckets[group]]
+            entry = SimpleNamespace(
+                name=name, url=r.get("url") or "", group=group, logo="",
+                headers=r.get("headers") or {}, key=f"{group}\x1f{name}",
+                source=r.get("source") or "", _record=r,
+            )
+            views.append(SimpleNamespace(
+                entry=entry, ok=True,
+                deep_ok=bool(r.get("deep_ok")),
+                speed_kbs=float(r.get("speed_kbs") or 0),
+                delay_ms=float(r.get("delay_ms") or 0),
+            ))
+        channels = sort_channels(
+            build_channels(views, {"min_speed_kbs": 0, "max_per_channel": 0}),
+            self.config_obj.settings,
+        )
         if fmt == "json":
+            ordered = [s.entry._record for c in channels for s in c["sources"]]
             payload = {
                 "updated_at": now,
                 "total": len(ordered),
@@ -3010,21 +3075,6 @@ class App(tk.Tk):
                 ],
             }
             return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-        views = []
-        for r in ordered:
-            name = (r.get("name") or "未命名频道").strip() or "未命名频道"
-            group = group_label(self.group_overrides.apply(
-                r.get("url") or "", r.get("group")))
-            entry = SimpleNamespace(
-                name=name, url=r.get("url") or "", group=group, logo="",
-                headers=r.get("headers") or {}, key=f"{group}\x1f{name}",
-                source=r.get("source") or "",
-            )
-            views.append(SimpleNamespace(
-                entry=entry, ok=True, deep_ok=False,
-                speed_kbs=0.0, delay_ms=0.0,
-            ))
-        channels = build_channels(views, {"min_speed_kbs": 0, "max_per_channel": 0})
         if fmt in ("m3u", "m3u8"):
             return render_m3u(channels)
         return render_txt(channels, now)
@@ -4610,6 +4660,15 @@ class App(tk.Tk):
         self.var_schedule_mode.set(str(s.get("schedule_mode") or "interval"))
         self.var_schedule_hours.set(str(s.get("schedule_interval_hours", 12)))
         self.var_schedule_time.set(str(s.get("schedule_daily_time") or "03:00"))
+        mode = str(s.get("export_sort_mode") or "pinyin")
+        self.var_sort_mode.set(SORT_MODE_LABELS.get(mode, SORT_MODE_LABELS["pinyin"]))
+        priority = s.get("group_priority")
+        if priority is None:
+            priority = DEFAULT_SETTINGS["group_priority"]
+        if isinstance(priority, str):
+            priority = [line for line in priority.splitlines()]
+        self.txt_group_priority.delete("1.0", "end")
+        self.txt_group_priority.insert("1.0", "\n".join(str(x) for x in (priority or [])))
         for widget, key in (
             (self.txt_black_kw, "blacklist_keywords"),
             (self.txt_black_host, "blacklist_hosts"),
@@ -4638,6 +4697,14 @@ class App(tk.Tk):
                 len(s.get("blacklist_keywords") or []),
                 len(s.get("blacklist_hosts") or []),
                 len(s.get("whitelist_keywords") or []),
+            ),
+            foreground=self.c["ok"],
+        )
+        mode = str(s.get("export_sort_mode") or "pinyin")
+        self.lbl_sort_state.configure(
+            text="{} · 置顶 {} 个分组".format(
+                SORT_MODE_LABELS.get(mode, SORT_MODE_LABELS["pinyin"]),
+                len(s.get("group_priority") or []),
             ),
             foreground=self.c["ok"],
         )
@@ -4673,6 +4740,10 @@ class App(tk.Tk):
         s["blacklist_keywords"] = self._text_lines(self.txt_black_kw)
         s["blacklist_hosts"] = self._text_lines(self.txt_black_host)
         s["whitelist_keywords"] = self._text_lines(self.txt_white_kw)
+        label = self.var_sort_mode.get()
+        s["export_sort_mode"] = next(
+            (key for key, text in SORT_MODE_LABELS.items() if text == label), "pinyin")
+        s["group_priority"] = self._text_lines(self.txt_group_priority)
         self.config_obj.save_settings()
         self.api.host = s["api_host"]
         self.api.port = s["api_port"]

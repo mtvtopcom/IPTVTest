@@ -32,6 +32,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "blacklist_hosts": [],
     "whitelist_keywords": [],
     "dedupe": True,
+    "export_sort_mode": "pinyin",
+    "group_priority": [
+        "央视频道", "卫视频道", "港澳台", "体育频道", "儿童频道", "国际台",
+    ],
 }
 
 DEFAULT_SOURCES: Dict[str, Any] = {

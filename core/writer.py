@@ -13,6 +13,7 @@ from .config import Config
 from .groups import group_label
 from .models import CheckResult, RunSummary
 from .parser import name_key
+from .sorting import sort_channels
 
 HEADER_TO_VLC = {
     "user-agent": "http-user-agent",
@@ -148,6 +149,7 @@ def rewrite_result_groups(config: Config, overrides: dict, log=None) -> int:
     views = [
         {
             "name": c["name"], "group": c["group"], "logo": c["logo"],
+            "_origin": c,
             "sources": [
                 SimpleNamespace(
                     entry=SimpleNamespace(
@@ -163,13 +165,14 @@ def rewrite_result_groups(config: Config, overrides: dict, log=None) -> int:
         }
         for c in rebuilt.values()
     ]
+    ordered = sort_channels(views, getattr(config, "settings", None))
     updated_at = data.get("updated_at") or ""
     payload = dict(data)
-    payload["channels"] = list(rebuilt.values())
+    payload["channels"] = [c["_origin"] for c in ordered]
     targets = {
         "result.json": json.dumps(payload, ensure_ascii=False, indent=2),
-        "result.m3u": render_m3u(views),
-        "result.txt": render_txt(views, updated_at),
+        "result.m3u": render_m3u(ordered),
+        "result.txt": render_txt(ordered, updated_at),
     }
     for filename, content in targets.items():
         target = out / filename
@@ -257,10 +260,11 @@ def write_results(
     paths: List[str] = []
 
     previous_times = previous_success_times(out / "result.json")
+    ordered = sort_channels(channels, getattr(config, "settings", None))
     targets = {
-        "result.m3u": render_m3u(channels),
-        "result.txt": render_txt(channels, updated_at),
-        "result.json": render_json(channels, summary, updated_at, previous_times),
+        "result.m3u": render_m3u(ordered),
+        "result.txt": render_txt(ordered, updated_at),
+        "result.json": render_json(ordered, summary, updated_at, previous_times),
     }
     for filename, content in targets.items():
         path = out / filename

@@ -27,6 +27,7 @@ from core.engine import Engine  # noqa: E402
 from core.fetcher import collect, looks_like_url_list  # noqa: E402
 from core.models import CheckResult, Entry  # noqa: E402
 from core.parser import parse_auto, parse_m3u, parse_txt, split_inline_urls  # noqa: E402
+from core.sorting import sort_channels, sort_groups  # noqa: E402
 from core.writer import build_channels, render_m3u, render_txt  # noqa: E402
 
 PACKET = bytearray(b"\x00" * 188)
@@ -393,6 +394,39 @@ def main() -> int:
     check([(e.name, e.group, e.url) for e in fmt_parsed]
           == [(e.entry.name, e.entry.group or "未分组", e.entry.url) for e in fmt_results],
           "M3U 回读台名 / 分组 / 地址与原始结果一致", failures)
+
+    print("\n--- 导出排序规则检查 ---")
+    sort_settings = {"export_sort_mode": "pinyin",
+                     "group_priority": ["央视频道", "卫视频道"]}
+    sort_results = [
+        CheckResult(entry=Entry(name="浙江卫视", url="http://s.test/1", group="卫视频道"),
+                    ok=True, speed_kbs=500, delay_ms=50),
+        CheckResult(entry=Entry(name="CCTV-13", url="http://s.test/2", group="央视频道"),
+                    ok=True, speed_kbs=900, delay_ms=10, deep_ok=True),
+        CheckResult(entry=Entry(name="安徽卫视", url="http://s.test/3", group="卫视频道"),
+                    ok=True, speed_kbs=600, delay_ms=20),
+        CheckResult(entry=Entry(name="CCTV-2", url="http://s.test/4", group="央视频道"),
+                    ok=True, speed_kbs=300, delay_ms=80),
+        CheckResult(entry=Entry(name="CCTV-2", url="http://s.test/5", group="央视频道"),
+                    ok=True, speed_kbs=800, delay_ms=15, deep_ok=True),
+        CheckResult(entry=Entry(name="测试", url="http://s.test/6", group=""),
+                    ok=True, speed_kbs=400, delay_ms=30),
+    ]
+    sort_raw = build_channels(sort_results, {"min_speed_kbs": 0, "max_per_channel": 0})
+    sorted_ch = sort_channels(sort_raw, sort_settings)
+    order = [(c["group"], c["name"]) for c in sorted_ch]
+    check(order == [("央视频道", "CCTV-2"), ("央视频道", "CCTV-13"),
+                    ("卫视频道", "安徽卫视"), ("卫视频道", "浙江卫视"),
+                    ("未分组", "测试")],
+          "拼音 + 自然数排序：置顶分组、数字自然序、中文拼音序、未分组最后", failures)
+    check([s.entry.url for s in sorted_ch[0]["sources"]]
+          == ["http://s.test/5", "http://s.test/4"],
+          "同台多线路按深度校验 / 速率 / 延迟排序", failures)
+    check(sort_channels(sort_raw, {"export_sort_mode": "original"}) == sort_raw,
+          "原顺序模式不改动输出次序", failures)
+    check(sort_groups(["未分组", "卫视频道", "央视频道"], sort_settings)
+          == ["央视频道", "卫视频道", "未分组"],
+          "分组列表排序与文件输出规则一致", failures)
 
     print("\n--- 空数据源保护 ---")
     empty_home = Path(tempfile.mkdtemp(prefix="iptv-emptytest-"))
