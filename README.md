@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.17](https://img.shields.io/badge/Release-v1.1.17-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.17](https://img.shields.io/badge/Release-v1.1.18-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -69,6 +69,7 @@
   - **分组名统一**：解析时去掉 emoji 图标与标点，只保留文字 / 数字 / 字母（`☘️浙江频道`→`浙江频道`、`🌊港·澳·台`→`港澳台`、`VOD Movies (EN)`→`VOD Movies EN`）；同名分组自动合并。历史数据在启动时迁移一次，写回前自动备份 `.bak`，页面分组列与导出文件同步生效
   - **按分组导出**：「导出 ▾」弹窗只按分组选择内容，不再逐条列出频道，打开更快；列表分「分组名 / 有效源（XX 条）」两列，点击表头可正序 / 倒序切换（有效源按条数数值排、分组名按名称排，表头带 ▲▼ 箭头），点击行可勾选 / 取消，支持搜索分组、全选 / 清空（只作用于当前过滤结果）；弹窗列表排序用于分组浏览与勾选，导出文件内部顺序按「设置 → 导出与结果排序」统一排列。支持 TXT（每个分组恰好一条 `#genre#` 分组行，同频道多条地址分行写，台名中的逗号清洗为空格）、M3U / M3U8（`#EXTM3U` + `#EXTINF` 的 `tvg-name` / `group-title` / `tvg-logo` + `#EXTVLCOPT` 请求头，内容相同仅扩展名不同，含逗号的台名可正确回读）、JSON（扁平 `entries`，含频道名、清洗后分组、地址、来源、请求头、成功/失败次数与首次/最新验证时间）四种直播格式；四格式统一按「分组 + 台名」归组并保持相同分组顺序，空分组统一显示「未分组」，实时显示将导出条数；只导出验证成功的源，并依次受当前搜索结果、列表勾选行、分组选择限制
   - **导出与结果排序**：设置页可切换「拼音 + 自然数（默认）/ 自然数 / 原顺序」，并填写置顶分组（一行一个，默认央视频道、卫视频道、港澳台、体育频道、儿童频道、国际台）；未列入的分组按源条数降序，再按名称排，「未分组」始终最后。组内台名按中文拼音与数字自然序（`CCTV-2 < CCTV-13`，`安徽卫视 < 北京卫视`，`CCTV-5` 与 `CCTV5` 相邻），同台多条线路按「深度校验 > 速率 > 延迟」排序；该规则统一作用于 `result.m3u/txt/json`、本地 API 与所有导出弹窗，四格式顺序完全一致，切到「原顺序」即可回到按数据源顺序输出
+  - **央视台名归并**：同一分组内，央视编号台的不同写法自动合并为一个频道并统一显示规范名 —— `CCTV8 / CCTV-8 / CCTV-8 电视剧 / CCTV-08` → `CCTV-8`（线路合并，仍按质量排序），`CCTV9 / CCTV-9 纪录 / CCTV-9纪录` → `CCTV-9`，`CCTV13 / CCTV-13 新闻` → `CCTV-13`，`CCTV5 PLUS` → `CCTV-5+`；`CCTV-5` 与 `CCTV-5+` 严格区分不互并，带地区 / 版本后缀的（`CCTV-4 中文国际（欧）` 等）保留为独立频道，`CCTV 风云剧场`、`CCTV 兵器科技` 等非编号频道以及 CGTN / CETV / 各地方台保持原样，跨分组不合并；`result.*`、导出弹窗、验证结果导出、JSON 明细与重写 result 全链路一致
   - **右键更改分组**：在「验证成功」页勾选多条源，右键选「更改分组…」，弹窗按「分组名 / 数量」两列展示（表头可正 / 倒序，数量按数值排），可搜索分组名快速定位；从已有分组里选或输入新名字直接新建（含「分组名称管理」里新建的空分组）；同步更新管理页列表、验证结果页、导出弹窗与 `result.m3u/txt/json`（写回前自动备份 `.bak`），之后的重测 / 全量检测也不会把手动分组改回去
   - **分组名称管理**：顶部「分组名称管理」按钮提供 **新建分组 / 合并分组 / 关键字替换**。搜索分组名后默认全选命中分组，单击任意行勾选 / 取消且**支持多选**（点第二个分组不会取消前一个；「选」表头全选 / 清空仅作用当前过滤结果），列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可排序；新建的分组名存入持久目录 `config/groups_catalog.json`（空分组重启仍在，可在「更改分组」选用）；合并把勾选分组内全部源统一改名为目标分组名；关键字替换对勾选分组名做查找替换（结果为空自动跳过）。改名同步作用于 **成功 / 失败 / 屏蔽全部数据**，包括持久覆盖、屏蔽快照、验证结果页内存列表、导出弹窗与 `result.m3u/txt/json`
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
@@ -91,7 +92,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.17.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.18.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -128,6 +129,12 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2026-12-28（v1.1.18）
+- **央视台名归并，同一电视台不同写法合并为一个频道**：`core/parser.py` 新增 `cctv_identity()` / `channel_key()` / `canonical_channel_name()`，识别 `CCTV<编号>` 写法并剥离编号后的台别描述（综合、财经、综艺、中文国际、体育、体育赛事、电影、军事、农业农村、电视剧、纪录/记录/纪实、科教、戏曲、社会与法、新闻、少儿、音乐、奥林匹克、外语等），统一归一为 `cctv<编号>` 归并键 + 规范显示名 `CCTV-<编号>`（`CCTV8 / CCTV-8 / CCTV-8 电视剧 / CCTV-08` → `CCTV-8`、`CCTV9 / CCTV-9 纪录 / CCTV-9纪录` → `CCTV-9`、`CCTV13 / CCTV-13 新闻` → `CCTV-13`）
+- **合并边界**：`CCTV-5+` / `CCTV5+` / `CCTV5 PLUS` 归一为 `CCTV-5+` 且不与 `CCTV-5` 合并；带地区/版本后缀的（`CCTV-4 中文国际（欧）`、`CCTV-4 欧洲` 等）保留独立频道；非编号频道（`CCTV 风云剧场`、`CCTV 兵器科技` 等）、CGTN / CETV / 其它台名规则不变；合并限定在同一分组内，跨分组不合并
+- **全链路一致**：`parse_m3u / parse_txt / parse_auto` 的 `Entry.key`、`core/writer.py::build_channels()` 归组与显示名、`core/sorting.py` 排序键、`rewrite_result_groups()` 重写、`gui._render_all_export()` 的 JSON 明细全部改用新归并键与规范名；合并后线路继续按「深度校验 > 速率 > 延迟」排序（实测 `001.m3u` 央视频道 59 个台名合并为 52 个频道，CCTV-1 至 CCTV-17 排列整齐）
+- **自检覆盖**：`selftest.py` 新增 10 项央视归并检查（合并、线路数、`CCTV-5` 与 `CCTV-5+`、版本台、非编号频道、跨分组、自然数排序、解析归并键）
 
 ### 2026-12-28（v1.1.17）
 - **新增导出与结果排序规则，解决电视台顺序混乱**：此前分组按首次进入登记簿的顺序、组内台名按数据源行序输出，常用大分组夹在冷门小组之间，同一分组内台名反复回退（实测 `001.m3u` 央视频道 59 个台名有 26 处倒序、卫视频道 43 个有 14 处）。现新增 `core/sorting.py`，统一按「置顶分组优先级 → 其余按源条数降序 → 组内中文拼音 + 数字自然数 → 同台线路质量」排列，`CCTV-2 < CCTV-13`、`安徽卫视 < 北京卫视`，`CCTV-5` 与 `CCTV5` 归邻，「未分组」始终最后

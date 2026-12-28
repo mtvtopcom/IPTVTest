@@ -12,7 +12,7 @@ from typing import List
 from .config import Config
 from .groups import group_label
 from .models import CheckResult, RunSummary
-from .parser import name_key
+from .parser import canonical_channel_name, channel_key, name_key
 from .sorting import sort_channels
 
 HEADER_TO_VLC = {
@@ -39,12 +39,14 @@ def build_channels(results: List[CheckResult], settings: dict) -> List[dict]:
             continue
         entry = result.entry
         group = group_label(entry.group)
-        # 按「分组 + 台名」归组，避免同名频道跨分组被错误合并、丢失分组信息
-        key = f"{group}\x1f{entry.key or name_key(entry.name)}"
+        # 按「分组 + 台名」归组：同组内同台的写法差异经 channel_key 归一后合并，
+        # 央视编号台统一显示为规范名（CCTV-8 / CCTV-13 / CCTV-5+）
+        name = canonical_channel_name(entry.name)
+        key = f"{group}\x1f{channel_key(entry.name)}"
         if key not in groups:
             groups[key] = {
                 "key": key,
-                "name": entry.name,
+                "name": name,
                 "group": group,
                 "logo": entry.logo,
                 "sources": [],
@@ -135,9 +137,9 @@ def rewrite_result_groups(config: Config, overrides: dict, log=None) -> int:
                 group = channel.get("group") or ""
             else:
                 changed += 1
-            key = (group, channel.get("name") or "")
+            key = (group, channel_key(channel.get("name") or ""))
             slot = rebuilt.setdefault(key, {
-                "name": channel.get("name") or "",
+                "name": canonical_channel_name(channel.get("name") or ""),
                 "group": group,
                 "logo": channel.get("logo") or "",
                 "sources": [],

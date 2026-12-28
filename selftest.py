@@ -428,6 +428,57 @@ def main() -> int:
           == ["央视频道", "卫视频道", "未分组"],
           "分组列表排序与文件输出规则一致", failures)
 
+    print("\n--- 央视台名归并检查 ---")
+
+    def _bc(items):
+        results = [
+            CheckResult(entry=Entry(name=n, url=f"http://m.test/{i}.m3u8", group=g),
+                        ok=True, speed_kbs=500, delay_ms=20)
+            for i, (n, g) in enumerate(items)
+        ]
+        return build_channels(results, {"min_speed_kbs": 0, "max_per_channel": 0})
+
+    merged = _bc([
+        ("CCTV8", "央视频道"), ("CCTV-8", "央视频道"),
+        ("CCTV-8 电视剧", "央视频道"), ("CCTV-08", "央视频道"),
+        ("CCTV9", "央视频道"), ("CCTV-9 纪录", "央视频道"),
+        ("CCTV-9纪录", "央视频道"),
+        ("CCTV13", "央视频道"), ("CCTV-13 新闻", "央视频道"),
+        ("CCTV5", "央视频道"), ("CCTV-5+", "央视频道"), ("CCTV5+", "央视频道"),
+        ("CCTV-4 中文国际", "央视频道"), ("CCTV-4 中文国际（欧）", "央视频道"),
+        ("CCTV 风云剧场", "央视频道"), ("CCTV 兵器科技", "央视频道"),
+    ])
+    names = {c["name"]: c for c in merged}
+    check(len(merged) == 9, "央视台名归并后频道数正确（16 条线路 → 9 个频道）", failures)
+    check("CCTV-8" in names and len(names["CCTV-8"]["sources"]) == 4,
+          "CCTV8 / CCTV-8 / CCTV-8 电视剧 / CCTV-08 合并为 CCTV-8（4 条线路）", failures)
+    check("CCTV-9" in names and len(names["CCTV-9"]["sources"]) == 3,
+          "CCTV9 / CCTV-9 纪录 / CCTV-9纪录 合并为 CCTV-9（3 条线路）", failures)
+    check("CCTV-13" in names and len(names["CCTV-13"]["sources"]) == 2,
+          "CCTV13 / CCTV-13 新闻 合并为 CCTV-13（2 条线路）", failures)
+    check("CCTV-5" in names and len(names["CCTV-5"]["sources"]) == 1
+          and "CCTV-5+" in names and len(names["CCTV-5+"]["sources"]) == 2,
+          "CCTV-5 与 CCTV-5+ 各自独立，不得互并", failures)
+    check("CCTV-4" in names and "CCTV-4 中文国际（欧）" in names,
+          "CCTV-4 中文国际与欧洲版不合并", failures)
+    check("CCTV 风云剧场" in names and "CCTV 兵器科技" in names,
+          "央视非编号频道保持独立", failures)
+    split = _bc([("CCTV-8", "央视频道"), ("CCTV-8 电视剧", "其他分组")])
+    check(len(split) == 2, "同名不同写法跨分组不合并", failures)
+    ordered_cctv = sort_channels(
+        _bc([("CCTV13", "央视频道"), ("CCTV-2", "央视频道"),
+             ("CCTV-1", "央视频道"), ("CCTV-9", "央视频道")]),
+        {"export_sort_mode": "pinyin", "group_priority": ["央视频道"]},
+    )
+    check([c["name"] for c in ordered_cctv]
+          == ["CCTV-1", "CCTV-2", "CCTV-9", "CCTV-13"],
+          "合并后央视台仍按编号自然数排序", failures)
+    parsed_cctv = parse_txt(
+        "央视频道,#genre#\nCCTV-8 电视剧,http://m.test/a.m3u8\n"
+        "CCTV8,http://m.test/b.m3u8\n", "local")
+    check([e.key for e in parsed_cctv] == ["cctv8", "cctv8"],
+          "TXT 解析生成的 Entry.key 为归并键", failures)
+
     print("\n--- 空数据源保护 ---")
     empty_home = Path(tempfile.mkdtemp(prefix="iptv-emptytest-"))
     empty_config = Config(empty_home)

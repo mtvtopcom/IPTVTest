@@ -12,7 +12,7 @@ import locale
 import re
 
 from .groups import clean_group, group_label
-from .parser import name_key
+from .parser import channel_key
 
 SORT_MODES = ("pinyin", "natural", "original")
 SORT_MODE_LABELS = {
@@ -68,7 +68,7 @@ def _tokens(text: str, zh: bool) -> tuple:
 def name_sort_key(name: str, zh: bool = True) -> tuple:
     """频道名排序键：归一化后按拼音自然数，原名仅作同键时的次序."""
     raw = (name or "").strip()
-    return (_tokens(name_key(raw) or raw.casefold(), zh), _tokens(raw.casefold(), zh))
+    return (_tokens(channel_key(raw) or raw.casefold(), zh), _tokens(raw.casefold(), zh))
 
 
 def priority_groups(settings: dict | None = None) -> list[str]:

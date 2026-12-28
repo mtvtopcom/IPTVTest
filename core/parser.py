@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import List, Tuple
+import unicodedata
+from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
 from .groups import clean_group  # noqa: E402
@@ -87,6 +88,81 @@ def name_key(name: str) -> str:
     return re.sub(r"[\s\-_:：·\.、,，'\"()（）\[\]【】]", "", s)
 
 
+# ---- 央视 CCTV 编号台归一：同一电视台的不同写法合并为同一频道 ----
+CCTV_RE = re.compile(r"^cctv[\s\-_·．]*(\d{1,2})\s*(\+)?\s*(.*)$", re.I)
+# 编号后的台别描述词：整段都由这些词组成才视为同一台（长词在前，避免前缀误剥）
+_CCTV_GENRE_WORDS = tuple(sorted({
+    "综合", "财经", "综艺", "中文国际", "体育", "体育赛事", "电影",
+    "国防军事", "军事", "农业农村", "农业", "电视剧", "纪录", "记录", "纪实",
+    "科教", "戏曲", "社会与法", "新闻", "少儿", "音乐", "奥林匹克", "外语",
+    "频道", "高清", "超清", "标清",
+}, key=len, reverse=True))
+# 地区 / 版本后缀：不同信号源，保留版本词，不与主台合并
+_CCTV_VERSION_RE = re.compile(
+    r"(欧洲|美洲|亚洲|北美|东南亚|香港|澳门|海外|欧版|美版|港版|澳版|"
+    r"\(\s*(欧|美|欧洲|美洲|亚洲|北美|东南亚|香港|澳门|海外)\s*\))"
+)
+
+
+def _strip_cctv_genres(rest: str) -> str:
+    """剥离台别描述词，返回未识别的残余文本（空字符串表示纯台别描述）."""
+    s = re.sub(r"[\s\-_·．/｜|,，、()（）【】\[\]]+", "", rest).upper()
+    changed = True
+    while s and changed:
+        changed = False
+        for word in _CCTV_GENRE_WORDS:
+            upper = word.upper()
+            if s.startswith(upper):
+                s = s[len(upper):]
+                changed = True
+                break
+    return s
+
+
+def cctv_identity(name: str) -> Optional[Tuple[str, str]]:
+    """央视编号台的规范显示名与归并键；非编号台 / 版本台返回 None.
+
+    例：CCTV-8 电视剧 / CCTV8 / CCTV-08 → ("CCTV-8", "cctv8")
+        CCTV-9纪录 / CCTV9 → ("CCTV-9", "cctv9")
+        CCTV-5+ / CCTV5 PLUS → ("CCTV-5+", "cctv5+")
+        CCTV-4 中文国际(欧) → None（保留为独立频道）
+    """
+    raw = unicodedata.normalize("NFKC", clean_name(name or ""))
+    upper = raw.upper()
+    if not upper.startswith("CCTV"):
+        return None
+    match = CCTV_RE.match(raw)
+    if not match:
+        return None
+    number = int(match.group(1))
+    if number <= 0:
+        return None
+    plus = bool(match.group(2))
+    rest = (match.group(3) or "").strip()
+    if rest and re.sub(r"[\s\-_·．]+", "", rest).upper() == "PLUS":
+        plus = True
+        rest = ""
+    if rest:
+        if _CCTV_VERSION_RE.search(rest):
+            return None
+        if _strip_cctv_genres(rest):
+            return None
+    suffix = "+" if plus else ""
+    return f"CCTV-{number}{suffix}", f"cctv{number}{suffix}"
+
+
+def channel_key(name: str) -> str:
+    """频道归并键：央视编号台按规范编号归并，其余沿用 name_key."""
+    info = cctv_identity(name)
+    return info[1] if info else name_key(name)
+
+
+def canonical_channel_name(name: str) -> str:
+    """输出用显示名：央视编号台统一为 CCTV-N，其余保持原名."""
+    info = cctv_identity(name)
+    return info[0] if info else (name or "")
+
+
 def _url_host_name(url: str) -> str:
     try:
         host = urlparse(url).hostname or "未命名频道"
@@ -167,7 +243,7 @@ def parse_m3u(text: str, source: str = "local") -> List[Entry]:
                     name=pending["name"],
                     url=url,
                     group=pending["group"],
-                    key=name_key(pending["name"]),
+                    key=channel_key(pending["name"]),
                     source=source,
                     logo=pending["logo"],
                     headers=dict(pending["headers"]),
@@ -214,7 +290,7 @@ def parse_txt(text: str, source: str = "local") -> List[Entry]:
                     name=display,
                     url=url,
                     group=group,
-                    key=name_key(display),
+                    key=channel_key(display),
                     source=source,
                 )
             )
@@ -241,7 +317,7 @@ def parse_auto(text: str, source: str = "local") -> List[Entry]:
                     Entry(
                         name=name,
                         url=url,
-                        key=name_key(name),
+                        key=channel_key(name),
                         source=source,
                     )
                 ]
@@ -284,6 +360,6 @@ def filter_entries(entries: List[Entry], settings: dict) -> Tuple[List[Entry], i
                 continue
             seen.add(norm)
         if not entry.key:
-            entry.key = name_key(entry.name)
+            entry.key = channel_key(entry.name)
         out.append(entry)
     return out, len(skipped), skipped

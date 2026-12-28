@@ -3052,15 +3052,13 @@ class App(tk.Tk):
             self.config_obj.settings,
         )
         if fmt == "json":
-            ordered = [s.entry._record for c in channels for s in c["sources"]]
-            payload = {
-                "updated_at": now,
-                "total": len(ordered),
-                "entries": [
-                    {
-                        "name": r.get("name") or "",
-                        "group": group_label(self.group_overrides.apply(
-                            r.get("url") or "", r.get("group"))),
+            entries = []
+            for channel in channels:
+                for source in channel["sources"]:
+                    r = source.entry._record
+                    entries.append({
+                        "name": channel["name"],
+                        "group": channel["group"],
                         "url": r.get("url") or "",
                         "source": r.get("source") or "",
                         "headers": r.get("headers") or {},
@@ -3070,9 +3068,11 @@ class App(tk.Tk):
                         "last_at": r.get("last_at") or "",
                         "first_ok_at": r.get("first_ok_at") or r.get("first_seen") or "",
                         "last_ok_at": r.get("last_ok_at") or r.get("last_at") or "",
-                    }
-                    for r in ordered
-                ],
+                    })
+            payload = {
+                "updated_at": now,
+                "total": len(entries),
+                "entries": entries,
             }
             return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
         if fmt in ("m3u", "m3u8"):
