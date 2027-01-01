@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from types import SimpleNamespace
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -101,6 +102,9 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
      最近验证时间，所有表头点击都可在正向 / 倒序之间切换。
    · 不管重测成功还是失败，数据都不会被清除，只会累加成功次数、失败次数和
      最近验证时间；重测成功后条目会移到「验证成功」子页。
+   · 重测时自动弹出「重测日志」窗口，实时显示每条源的检测结果（可用 / 不可用、
+     延迟、速率、分辨率、失败原因）与进度，结束后给出汇总与耗时；
+     可一键复制日志，关闭弹框不影响后台重测，同一时间只运行一个重测任务。
    · 旧版本运行过的历史成功源会从 result.json 自动回填（各计 1 次成功）。
    · 设计与验证结果页一致：搜索（全部/频道/分组/地址/来源/最新状态）、全选、
      播放、复制、重测、删除、行首勾选列、横向滚动与悬浮提示。
@@ -204,6 +208,8 @@ class App(tk.Tk):
         self._all_search_job = None
         self._all_dirty = 0
         self.exp = None  # 所有数据源管理导出弹窗的控件状态
+        self.retest_log = None  # 所有数据源管理重测日志弹窗的控件状态
+        self._retest_running = False
         # 不可用分析：单次验证中按大分类实时统计失败说明
         self._fail_stats: dict[str, int] = {}
         self._fail_total = 0
@@ -1275,9 +1281,20 @@ class App(tk.Tk):
                     result = item[1]
                     self._record_check(result.entry, ok=bool(result.ok),
                                        reason=result.reason or "")
+                elif kind == "retest_log":
+                    text, level, done, total, ok, fail = item[1:7]
+                    self._append_retest_log(text, level)
+                    self._update_retest_log_header(done, total, ok, fail)
+                elif kind == "retest_stage":
+                    state = self._retest_log_alive()
+                    if state:
+                        state["lbl"].configure(text=item[1], foreground=self.c["ok"])
                 elif kind == "all_done":
+                    stats = item[1] if len(item) > 1 and isinstance(item[1], dict) else {}
                     self._rebuild_all_trees()
                     self._save_all_records()
+                    self._retest_running = False
+                    self._finish_retest_log(stats)
                     self.log("info", "重测完成，所有数据源管理页已按最新结果刷新")
         except queue.Empty:
             pass
@@ -3269,17 +3286,168 @@ class App(tk.Tk):
         self._refresh_export_after_group_change()
         self.log("info", f"已删除 {len(records)} 条数据记录")
 
+    # ---------- 重测日志弹窗（所有数据源管理） ----------
+    @staticmethod
+    def _url_host(url: str) -> str:
+        try:
+            return urlparse(url).hostname or ""
+        except ValueError:
+            return ""
+
+    def _retest_log_alive(self) -> dict | None:
+        state = getattr(self, "retest_log", None)
+        if not state:
+            return None
+        try:
+            if state["win"].winfo_exists():
+                return state
+        except tk.TclError:
+            pass
+        self.retest_log = None
+        return None
+
+    def _open_retest_log(self, total: int) -> dict:
+        """打开（或复用）重测日志弹窗：实时显示每条重测结果."""
+        state = self._retest_log_alive()
+        if state:
+            state["text"].configure(state="normal")
+            state["text"].delete("1.0", "end")
+            state["text"].configure(state="disabled")
+            state["total"] = total
+            state["lbl"].configure(
+                text=f"正在重测 0/{total} 条…", foreground=self.c["ok"])
+            state["win"].lift()
+            state["win"].focus_set()
+            return state
+
+        win = self._light_toplevel(self)
+        win.title("重测日志")
+        win.transient(self)
+        win.minsize(620, 340)
+        w, h = 800, 480
+        x = max(0, self.winfo_rootx() + (self.winfo_width() - w) // 2)
+        y = max(0, self.winfo_rooty() + (self.winfo_height() - h) // 2)
+        win.geometry(f"{w}x{h}+{x}+{y}")
+
+        head = ttk.Frame(win, padding=(14, 12, 14, 4))
+        head.pack(fill="x")
+        ttk.Label(head, text="重测日志", style="Module.TLabel").pack(side="left")
+        lbl = ttk.Label(head, text=f"正在重测 0/{total} 条…",
+                        foreground=self.c["ok"])
+        lbl.pack(side="right")
+
+        body = ttk.Frame(win, padding=(14, 4, 14, 8))
+        text = tk.Text(body, **self._text_kwargs(
+            wrap="word", font=("Menlo", 11), state="disabled", height=10))
+        vsb = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.tag_configure("ok", foreground=self.c["ok"])
+        text.tag_configure("warn", foreground=self.c["warn"])
+        text.tag_configure("muted", foreground=self.c["muted"])
+        text.tag_configure("info", foreground=self.c["text_fg"])
+
+        foot = ttk.Frame(win, padding=(14, 0, 14, 12))
+        ttk.Button(foot, text="复制日志", command=self._copy_retest_log).pack(side="left")
+        ttk.Button(foot, text="关闭", command=self._close_retest_log).pack(side="right")
+        ttk.Label(foot, text="重测进行中可实时查看，关闭弹框不影响后台重测",
+                  foreground=self.c["muted"]).pack(side="left", padx=(10, 0))
+        # 底部按钮先占位，窗口缩小或日志行数较多时不会被日志区挤出
+        foot.pack(side="bottom", fill="x")
+        body.pack(fill="both", expand=True)
+
+        state = {"win": win, "text": text, "lbl": lbl, "total": total}
+        self.retest_log = state
+        win.protocol("WM_DELETE_WINDOW", self._close_retest_log)
+        return state
+
+    def _append_retest_log(self, line: str, level: str = "info") -> None:
+        state = self._retest_log_alive()
+        if not state:
+            return
+        widget = state["text"]
+        tag = level if level in ("ok", "warn", "muted", "info") else "info"
+        widget.configure(state="normal")
+        widget.insert("end", line + "\n", tag)
+        # 只保留最近 2000 行，长时间批量重测不占用过多内存
+        line_count = int(widget.index("end-1c").split(".")[0])
+        if line_count > 2000:
+            widget.delete("1.0", f"{line_count - 2000}.0")
+        widget.configure(state="disabled")
+        widget.see("end")
+
+    def _update_retest_log_header(self, done: int, total: int,
+                                  ok: int, fail: int) -> None:
+        state = self._retest_log_alive()
+        if not state:
+            return
+        state["lbl"].configure(
+            text=f"正在重测 {done}/{total} 条 · 可用 {ok} · 不可用 {fail}",
+            foreground=self.c["ok"])
+
+    def _finish_retest_log(self, stats: dict) -> None:
+        state = self._retest_log_alive()
+        if not state:
+            return
+        total = int(stats.get("total") or state.get("total") or 0)
+        ok = int(stats.get("ok") or 0)
+        fail = int(stats.get("fail") or 0)
+        errors = int(stats.get("errors") or 0)
+        elapsed = float(stats.get("elapsed") or 0)
+        parts = [f"重测完成：共 {total} 条", f"可用 {ok}", f"不可用 {fail}"]
+        if errors:
+            parts.append(f"出错 {errors}")
+        parts.append(f"耗时 {elapsed:.1f} 秒")
+        summary = " · ".join(parts)
+        state["lbl"].configure(text=summary, foreground=self.c["ok"])
+        self._append_retest_log("—— " + "，".join(parts) + " ——", "muted")
+
+    def _copy_retest_log(self) -> None:
+        state = self._retest_log_alive()
+        if not state:
+            return
+        content = state["text"].get("1.0", "end").strip()
+        if not content:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(content)
+        self.log("info", "已复制重测日志到剪贴板")
+
+    def _close_retest_log(self) -> None:
+        state = getattr(self, "retest_log", None)
+        if state:
+            try:
+                if state["win"].winfo_exists():
+                    state["win"].destroy()
+            except tk.TclError:
+                pass
+        self.retest_log = None
+
     def _retest_all(self) -> None:
         records = self._selected_all_records()
         if not records:
             return
+        if self._retest_running:
+            messagebox.showwarning(
+                "重测进行中", "上一条重测任务还在进行，请等待完成后再试。", parent=self)
+            return
+        self._retest_running = True
+        total = len(records)
         settings = self.config_obj.settings
         ffprobe_bin = (self.config_obj.ffprobe_bin()
                        if settings.get("ffprobe_enabled") else "")
-        self.log("info", f"开始重测 {len(records)} 条数据源…")
+        self._open_retest_log(total)
+        started = time.perf_counter()
+        self._append_retest_log(
+            f"[{time.strftime('%H:%M:%S')}] 开始重测 {total} 条数据源"
+            + ("（含 ffprobe 深度校验）" if ffprobe_bin else "（未启用深度校验）"),
+            "muted")
+        self.log("info", f"开始重测 {total} 条数据源…")
 
         def worker():
-            for rec in records:
+            ok = fail = errors = 0
+            for index, rec in enumerate(records, 1):
                 entry = Entry(
                     name=rec.get("name") or "", url=rec.get("url") or "",
                     group=self.group_overrides.apply(
@@ -3287,14 +3455,49 @@ class App(tk.Tk):
                     source=rec.get("source") or "retest",
                     headers=rec.get("headers") or {},
                 )
+                host = self._url_host(entry.url)
+                name = (rec.get("name") or "").strip() or host or "未命名"
+                self.queue.put(("retest_stage",
+                                f"正在检测 {index}/{total}：{name}"
+                                f"（可用 {ok} · 不可用 {fail}）"))
+                stamp = time.strftime("%H:%M:%S")
                 try:
                     result = check_entry(entry, settings, ffprobe_bin)
                 except Exception as exc:
-                    self.queue.put(("log", "warn", f"重测出错 {entry.url}：{exc}"))
+                    errors += 1
+                    self.queue.put((
+                        "retest_log",
+                        f"[{stamp}] {index}/{total}  出错    {name}    {exc}    {host}",
+                        "warn", index, total, ok, fail + errors))
                     continue
                 # 成功/失败次数与最新状态在主线程里统一登记
                 self.queue.put(("all_result", result))
-            self.queue.put(("all_done",))
+                if result.ok:
+                    ok += 1
+                    metrics = [f"延迟 {result.delay_ms:.0f} ms",
+                               f"速率 {result.speed_kbs:.1f} KB/s"]
+                    if result.resolution:
+                        metrics.append(result.resolution)
+                    if result.deep_ok:
+                        metrics.append("深度校验通过")
+                    tail = f"    {host}" if host else ""
+                    self.queue.put((
+                        "retest_log",
+                        f"[{stamp}] {index}/{total}  可用    {name}"
+                        f"    {' · '.join(metrics)}{tail}",
+                        "ok", index, total, ok, fail))
+                else:
+                    fail += 1
+                    reason = (result.note or result.reason or "不可用").replace("\n", " ")
+                    tail = f"    {host}" if host else ""
+                    self.queue.put((
+                        "retest_log",
+                        f"[{stamp}] {index}/{total}  不可用  {name}    {reason}{tail}",
+                        "warn", index, total, ok, fail))
+            self.queue.put(("all_done", {
+                "total": total, "ok": ok, "fail": fail, "errors": errors,
+                "elapsed": time.perf_counter() - started,
+            }))
 
         threading.Thread(target=worker, daemon=True).start()
 

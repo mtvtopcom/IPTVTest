@@ -1,6 +1,6 @@
 # IPTVTest · IPTV 直播源测试 / 直播源自动更新工具（macOS 桌面版）
 
-[![Release v1.1.17](https://img.shields.io/badge/Release-v1.1.18-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
+[![Release v1.1.19](https://img.shields.io/badge/Release-v1.1.19-blue)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Platform macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/mtvtopcom/IPTVTest/releases/latest)
 [![Python 3](https://img.shields.io/badge/Python-3%20(tkinter)-green)](https://www.python.org/)
 [![M3U / TXT / API](https://img.shields.io/badge/output-M3U%20%7C%20TXT%20%7C%20API-orange)](https://github.com/mtvtopcom/IPTVTest#功能特性)
@@ -30,6 +30,10 @@
 **所有数据源管理**：安装以来导入过的全部数据，验证成功 / 验证失败 / 屏蔽数据源三个子页
 
 ![所有数据源管理页](docs/screenshots/04-all-sources.png)
+
+**重测日志**：列表选中源右键「重测」后弹出，实时显示每条可用 / 不可用、延迟、速率与失败原因，支持复制日志
+
+![重测日志](docs/screenshots/12-retest-log.png)
 
 **屏蔽数据源**：成功 / 失败页右键「屏蔽」把源移入此页，不再参与导出与验证结果；右键可播放 / 复制 / 重测 / 删除 / 解除屏蔽
 
@@ -72,6 +76,7 @@
   - **央视台名归并**：同一分组内，央视编号台的不同写法自动合并为一个频道并统一显示规范名 —— `CCTV8 / CCTV-8 / CCTV-8 电视剧 / CCTV-08` → `CCTV-8`（线路合并，仍按质量排序），`CCTV9 / CCTV-9 纪录 / CCTV-9纪录` → `CCTV-9`，`CCTV13 / CCTV-13 新闻` → `CCTV-13`，`CCTV5 PLUS` → `CCTV-5+`；`CCTV-5` 与 `CCTV-5+` 严格区分不互并，带地区 / 版本后缀的（`CCTV-4 中文国际（欧）` 等）保留为独立频道，`CCTV 风云剧场`、`CCTV 兵器科技` 等非编号频道以及 CGTN / CETV / 各地方台保持原样，跨分组不合并；`result.*`、导出弹窗、验证结果导出、JSON 明细与重写 result 全链路一致
   - **右键更改分组**：在「验证成功」页勾选多条源，右键选「更改分组…」，弹窗按「分组名 / 数量」两列展示（表头可正 / 倒序，数量按数值排），可搜索分组名快速定位；从已有分组里选或输入新名字直接新建（含「分组名称管理」里新建的空分组）；同步更新管理页列表、验证结果页、导出弹窗与 `result.m3u/txt/json`（写回前自动备份 `.bak`），之后的重测 / 全量检测也不会把手动分组改回去
   - **分组名称管理**：顶部「分组名称管理」按钮提供 **新建分组 / 合并分组 / 关键字替换**。搜索分组名后默认全选命中分组，单击任意行勾选 / 取消且**支持多选**（点第二个分组不会取消前一个；「选」表头全选 / 清空仅作用当前过滤结果），列表显示各分组的成功 / 失败 / 屏蔽条数与合计，表头可排序；新建的分组名存入持久目录 `config/groups_catalog.json`（空分组重启仍在，可在「更改分组」选用）；合并把勾选分组内全部源统一改名为目标分组名；关键字替换对勾选分组名做查找替换（结果为空自动跳过）。改名同步作用于 **成功 / 失败 / 屏蔽全部数据**，包括持久覆盖、屏蔽快照、验证结果页内存列表、导出弹窗与 `result.m3u/txt/json`
+  - **重测日志弹窗**：在列表中选中源后点击右键「重测」（或上方「重测」按钮），弹出独立的「重测日志」窗口，实时逐条显示检测进度与结果 —— 可用（延迟 / 速率 / 分辨率 / 深度校验）或不可用及失败原因，顶部显示已完成 / 可用 / 不可用计数与总耗时，底部提供「复制日志」「关闭」；同一时间只运行一个重测任务，关闭弹框不影响后台重测，结束后自动刷新成功 / 失败 / 屏蔽子页与登记簿
 - **输出格式**：`result.m3u`、`result.txt`、`result.json`；内置本地 API（`/m3u` `/txt` `/json` `/api/status`）可直接被播放器或其它设备订阅
 - **深度校验**：HTTP 流探测之外，用 ffprobe 抓取分片解析真实分辨率、编码等信息；同时统计延迟、速率
 - **统一白天主题**：取消自动跟随 macOS 深浅色外观的双主题，五个页面与所有弹窗固定同一套浅色配色（浅灰面板 / 白底深字 / 蓝绿强调色），系统切到深色模式也不会变色
@@ -92,7 +97,7 @@ python3 selftest.py --deep
 bash build_app.sh
 ```
 
-或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.18.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
+或直接到 [Releases 页面](https://github.com/mtvtopcom/IPTVTest/releases/latest) 下载 `IPTVTest-macOS-1.1.19.zip`，解压得到 `IPTV直播源测试.app`（内置 ffmpeg，无需 Python 环境）。首次启动若被系统拦截，在「系统设置 → 隐私与安全性」中允许打开。
 
 数据目录：源码运行时为项目目录下的 `config/`、`output/`、`logs/`；打包版为 `~/Library/Application Support/IPTVUpdater/`。可用环境变量 `IPTV_HOME` 重定向。
 
@@ -129,6 +134,11 @@ English keywords: IPTV checker, IPTV playlist validator, m3u8 / HLS stream check
 ## 更新日志
 
 > 历史版本号已按 `1.X.X` 规则统一折算（`v1.N` → `v1.0.N`），每次修改都会在此记录。
+
+### 2027-01-01（v1.1.19）
+- **所有数据源管理重测新增「重测日志」弹窗**：列表选中源后右键「重测」（或上方「重测」按钮），自动弹出独立日志窗口，实时逐条显示检测结果 —— 可用（延迟 / 速率 / 分辨率 / 深度校验通过）或不可用（失败原因与主机），顶部显示「已完成 / 总数 · 可用 · 不可用」与正在检测的当前条目，结束后显示总耗时汇总
+- **交互细节**：日志区按可用（绿色）/ 不可用（红色）/ 提示（灰色）分色，自动滚动到底并保留最近 2000 行；底部「复制日志」一键复制全部内容，「关闭」仅关闭窗口、不影响后台重测；重复触发会提示「重测进行中」，同一时间只运行一个重测任务
+- **实现**：`gui._retest_all()` 通过队列推送 `retest_log` / `retest_stage` 消息到主线程追加日志；`all_done` 携带统计（总数 / 可用 / 不可用 / 出错 / 耗时）并刷新三个子页与登记簿；新增 `12-retest-log.png` 截图与帮助文本说明
 
 ### 2026-12-28（v1.1.18）
 - **央视台名归并，同一电视台不同写法合并为一个频道**：`core/parser.py` 新增 `cctv_identity()` / `channel_key()` / `canonical_channel_name()`，识别 `CCTV<编号>` 写法并剥离编号后的台别描述（综合、财经、综艺、中文国际、体育、体育赛事、电影、军事、农业农村、电视剧、纪录/记录/纪实、科教、戏曲、社会与法、新闻、少儿、音乐、奥林匹克、外语等），统一归一为 `cctv<编号>` 归并键 + 规范显示名 `CCTV-<编号>`（`CCTV8 / CCTV-8 / CCTV-8 电视剧 / CCTV-08` → `CCTV-8`、`CCTV9 / CCTV-9 纪录 / CCTV-9纪录` → `CCTV-9`、`CCTV13 / CCTV-13 新闻` → `CCTV-13`）
