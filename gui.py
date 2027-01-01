@@ -124,6 +124,9 @@ HELP_TEXT = """IPTV直播源测试（简易版）使用说明
    · 屏蔽数据源：验证成功 / 验证失败页右键「屏蔽」（上方按钮栏「屏蔽」同效），
      选中的源移入「屏蔽数据源」子页，不再参与导出、验证结果页也不显示；
      屏蔽页右键可播放 / 复制 / 重测 / 删除，还可「解除屏蔽」恢复到验证结果页。
+   · 验证失败页（「验证结果」与「所有数据源管理」的失败子页均可）右键
+     「添加到验证成功」：把选中的源移入验证成功，参与导出与验证成功列表
+     （只改归类状态，不改写成功 / 失败次数，也不修改地址与分组）。
    · 数据保存在 config/all_entries.json，屏蔽清单另存 config/blocked.json
      （两份文件自动同步、启动互相校验恢复，写入均带 .bak 备份）；
      只有手动「删除」才会移除记录。
@@ -1822,6 +1825,9 @@ class App(tk.Tk):
         menu.add_command(label="播放", command=self._play_verified)
         menu.add_command(label="复制", command=self._copy_verified_clipboard)
         menu.add_command(label="重测", command=self._retest_verified)
+        if self._active_verify_index() == 1:
+            menu.add_command(label="添加到验证成功",
+                             command=self._promote_failed_to_verified)
         menu.add_separator()
         menu.add_command(label="删除", command=self._delete_verified_rows)
         try:
@@ -2454,6 +2460,124 @@ class App(tk.Tk):
         self._refresh_export_after_group_change()
         return len(urls)
 
+    # ---------- 验证失败 → 验证成功（右键手动添加） ----------
+    def _promote_failed_record(self, rec: dict) -> dict | None:
+        """把一条失败记录转换为验证成功记录（补首次/最新成功时间）."""
+        url = rec.get("url") or ""
+        if not url or url in (getattr(self, "_blocked_urls", None) or set()):
+            return None
+        item = {
+            "name": rec.get("name") or "",
+            "group": self.group_overrides.apply(url, rec.get("group")),
+            "url": url,
+            "headers": dict(rec.get("headers") or {}),
+            "delay_ms": rec.get("delay_ms") or 0,
+            "speed_kbs": rec.get("speed_kbs") or 0,
+            "resolution": rec.get("resolution") or "",
+            "deep_ok": bool(rec.get("deep_ok")),
+            "source": rec.get("source") or "",
+        }
+        return self._normalize_verified(item)
+
+    def _mark_all_success(self, items: list[dict], now: str) -> int:
+        """登记簿里把这些 URL 标记为验证成功；只改状态，不伪造验证次数."""
+        changed = 0
+        for item in items:
+            url = item.get("url") or ""
+            if not url:
+                continue
+            rec = self.all_records.get(url)
+            if rec is None:
+                self.all_records[url] = {
+                    "name": item.get("name") or "",
+                    "group": self.group_overrides.apply(url, item.get("group")),
+                    "url": url, "source": item.get("source") or "",
+                    "headers": dict(item.get("headers") or {}),
+                    "ok_count": 0, "fail_count": 0,
+                    "last_status": "成功", "last_at": now, "last_reason": "",
+                    "last_ok_at": now, "first_ok_at": now, "first_seen": now,
+                }
+                changed += 1
+                continue
+            if self._is_blocked(rec) or rec.get("last_status") == "成功":
+                continue
+            rec["last_status"] = "成功"
+            rec["last_reason"] = ""
+            rec["last_at"] = now
+            rec["last_ok_at"] = now
+            if not rec.get("first_ok_at"):
+                rec["first_ok_at"] = rec.get("first_seen") or now
+            changed += 1
+        return changed
+
+    def _move_failed_urls_to_verified(self, urls: set[str]) -> int:
+        """把验证结果页失败列表中同 URL 的记录移入成功列表."""
+        targets = [r for r in self.failed if (r.get("url") or "") in urls]
+        if not targets:
+            return 0
+        ids = {id(r) for r in targets}
+        self.failed = [r for r in self.failed if id(r) not in ids]
+        moved = 0
+        for rec in targets:
+            item = self._promote_failed_record(rec)
+            if item is not None:
+                self.verified.append(item)
+                moved += 1
+        return moved
+
+    def _promote_failed_to_verified(self) -> None:
+        """验证结果·失败页右键「添加到验证成功」：选中的源移到成功页."""
+        if self._active_verify_index() != 1:
+            return
+        records = self._selected_verified_records()
+        if not records:
+            return
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        moved: list[dict] = []
+        moved_ids: set[int] = set()
+        for rec in records:
+            item = self._promote_failed_record(rec)
+            if item is not None:
+                moved.append(item)
+                moved_ids.add(id(rec))
+        if not moved:
+            return
+        self.failed = [r for r in self.failed if id(r) not in moved_ids]
+        self.verified.extend(moved)
+        changed_all = self._mark_all_success(moved, now)
+        self._rebuild_verified_tree()
+        if changed_all:
+            self._save_all_records()
+            self._rebuild_all_trees()
+            self._refresh_export_after_group_change()
+        self.lbl_verify_hint.configure(
+            text=f"已将 {len(moved)} 条源添加到验证成功", foreground=self.c["ok"])
+        self.log("info", f"已将 {len(moved)} 条验证失败源添加到验证成功")
+
+    def _promote_all_selected_to_success(self) -> None:
+        """所有数据源管理·验证失败页右键「添加到验证成功」."""
+        tree = self._active_all_tree()
+        if tree is not getattr(self, "tree_all_bad", None):
+            return
+        records = self._selected_all_records()
+        targets = [r for r in records
+                   if (r.get("url") or "") and r.get("last_status") != "成功"
+                   and not self._is_blocked(r)]
+        if not targets:
+            return
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        urls = {r.get("url") or "" for r in targets}
+        changed = self._mark_all_success(targets, now)
+        moved_verify = self._move_failed_urls_to_verified(urls)
+        self._save_all_records()
+        self._rebuild_all_trees()
+        if moved_verify:
+            self._rebuild_verified_tree()
+        self._refresh_export_after_group_change()
+        self.lbl_all_hint.configure(
+            text=f"已将 {changed} 条源添加到验证成功", foreground=self.c["ok"])
+        self.log("info", f"已从验证失败添加 {changed} 条源到验证成功")
+
     def _build_all_tab(self) -> None:
         outer = ttk.Frame(self.tab_all, padding=10)
         outer.pack(fill="both", expand=True)
@@ -2517,6 +2641,15 @@ class App(tk.Tk):
         self.lbl_all_selected = ttk.Label(bar, text="未选中", foreground=self.c["ok"])
         self.lbl_all_selected.pack(side="right")
 
+        # 底部提示先按 side=bottom 占位，避免列表区把提示挤出可视范围
+        footer = ttk.Frame(outer, padding=(0, 8, 0, 0))
+        footer.pack(side="bottom", fill="x")
+        self.lbl_all_hint = ttk.Label(
+            footer, text="数据按 URL 归并；点击表头可正/倒序排序；「导出 ▾」按分组选择内容",
+            foreground=self.c["ok"],
+        )
+        self.lbl_all_hint.pack(side="left")
+
         # 三个子页：验证成功 / 验证失败 / 屏蔽数据源
         self.all_sub = ttk.Notebook(outer)
         self.all_sub.pack(fill="both", expand=True)
@@ -2541,14 +2674,6 @@ class App(tk.Tk):
             lambda _e: self._on_all_sub_changed(),
         )
         self._rebuild_all_trees()
-
-        footer = ttk.Frame(outer, padding=(0, 8, 0, 0))
-        footer.pack(fill="x")
-        self.lbl_all_hint = ttk.Label(
-            footer, text="数据按 URL 归并；点击表头可正/倒序排序；「导出 ▾」按分组选择内容",
-            foreground=self.c["ok"],
-        )
-        self.lbl_all_hint.pack(side="left")
 
     def _build_all_tree(self, parent) -> ttk.Treeview:
         frame = ttk.Frame(parent, padding=(6, 6))
@@ -3528,6 +3653,9 @@ class App(tk.Tk):
         menu.add_command(label="重测", command=self._retest_all)
         if tree is self.tree_all_ok:
             menu.add_command(label="更改分组…", command=self._open_change_group)
+        elif tree is getattr(self, "tree_all_bad", None):
+            menu.add_command(label="添加到验证成功",
+                             command=self._promote_all_selected_to_success)
         menu.add_separator()
         if tree is getattr(self, "tree_all_blocked", None):
             # 屏蔽页：这里是真正删除，并额外提供解除屏蔽
